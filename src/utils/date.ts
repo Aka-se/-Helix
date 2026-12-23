@@ -1,9 +1,4 @@
-export const TODAY_ISO = '2026-12-17';
-
-export function parseISODate(iso: string): Date {
-  const [y, m, d] = iso.split('-').map(Number);
-  return new Date(y, (m || 1) - 1, d || 1);
-}
+import { Project } from '../types';
 
 export function formatISODate(date: Date): string {
   const y = date.getFullYear();
@@ -12,9 +7,31 @@ export function formatISODate(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+export function getTodayISO(): string {
+  return formatISODate(new Date());
+}
+
+export function getCurrentHourFloat(): number {
+  const now = new Date();
+  return now.getHours() + now.getMinutes() / 60;
+}
+
+export function parseISODate(iso: string): Date {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y || new Date().getFullYear(), (m || 1) - 1, d || 1);
+}
+
 export function addDays(iso: string, delta: number): string {
   const d = parseISODate(iso);
   d.setDate(d.getDate() + delta);
+  return formatISODate(d);
+}
+
+export function getNextMondayISO(fromIso: string): string {
+  const d = parseISODate(fromIso);
+  const day = d.getDay(); // 0 = Sun, 1 = Mon...
+  const diff = day === 0 ? 1 : 8 - day;
+  d.setDate(d.getDate() + diff);
   return formatISODate(d);
 }
 
@@ -31,6 +48,33 @@ export function getWeekDays(anchorIso: string): string[] {
   });
 }
 
+export interface CalendarCell {
+  iso: string;
+  dayNum: number;
+  inCurrentMonth: boolean;
+}
+
+export function getMonthCalendarGrid(year: number, monthIndex0: number): CalendarCell[] {
+  const firstOfMonth = new Date(year, monthIndex0, 1);
+  const dayOfWeek = firstOfMonth.getDay(); // 0 Sun..6 Sat
+  const offsetToMon = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+  const start = new Date(year, monthIndex0, 1 - offsetToMon);
+
+  return Array.from({ length: 42 }, (_, i) => {
+    const cur = new Date(start);
+    cur.setDate(start.getDate() + i);
+    return {
+      iso: formatISODate(cur),
+      dayNum: cur.getDate(),
+      inCurrentMonth: cur.getMonth() === monthIndex0 && cur.getFullYear() === year,
+    };
+  });
+}
+
+export function formatYearMonthZh(year: number, monthIndex0: number): string {
+  return `${year}年${String(monthIndex0 + 1).padStart(2, '0')}月`;
+}
+
 const WEEKDAY_NAMES_ZH = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
 export function getWeekdayLabel(iso: string): string {
@@ -39,8 +83,9 @@ export function getWeekdayLabel(iso: string): string {
 
 export function formatShortDate(iso: string): string {
   if (!iso) return '未排期';
-  const [, m, d] = iso.split('-');
-  return `${m}/${d}`;
+  const parts = iso.split('-');
+  if (parts.length < 3) return iso;
+  return `${parts[1]}/${parts[2]}`;
 }
 
 export function formatChineseDateFull(iso: string): string {
@@ -56,4 +101,15 @@ export function formatHourSlot(hour?: number): string {
   const h = Math.floor(hour);
   const m = Math.round((hour - h) * 60);
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function getNextProjectCode(projects: Project[]): string {
+  let maxNum = 0;
+  for (const p of projects) {
+    const parsed = parseInt(p.code, 10);
+    if (Number.isFinite(parsed) && parsed > maxNum) {
+      maxNum = parsed;
+    }
+  }
+  return String(maxNum + 1).padStart(2, '0');
 }

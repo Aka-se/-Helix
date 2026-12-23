@@ -1,33 +1,36 @@
-import React, { useState } from 'react';
-import { X, Trash2 } from 'lucide-react';
-import { Project, Task, TaskPriority, TaskStatus } from '../types';
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, Plus, Trash2, X } from 'lucide-react';
+import { Project, Subtask, Task, TaskPriority, TaskStatus } from '../types';
+import { ArchivalDatePicker, ArchivalSelect, SelectOption } from './ArchivalControls';
 
 interface TaskEditorModalProps {
-  task: Task | null; // null = creating new task
+  task: Task | null;
   defaultDate: string;
-  projects?: Project[];
-  initialProjectId?: string;
+  defaultStartHour?: number;
+  todayIso: string;
+  projects: Project[];
+  initialProjectId: string;
   onSave: (taskData: Omit<Task, 'id'>, existingId?: string, chosenProjectId?: string) => void;
   onDelete?: (taskId: string) => void;
   onClose: () => void;
 }
 
-const STATUS_OPTIONS: { value: TaskStatus; label: string }[] = [
-  { value: 'todo', label: '待办' },
-  { value: 'in_progress', label: '进行中' },
-  { value: 'blocked', label: '卡点' },
-  { value: 'done', label: '已完成' },
+const STATUS_OPTIONS: { value: TaskStatus; label: string; symbol: string }[] = [
+  { value: 'todo', label: '待办', symbol: '○' },
+  { value: 'in_progress', label: '进行中', symbol: '◐' },
+  { value: 'blocked', label: '卡点', symbol: '■' },
+  { value: 'done', label: '已完成', symbol: '●' },
 ];
 
-const PRIORITY_OPTIONS: { value: TaskPriority; label: string }[] = [
-  { value: 'high', label: '高优先级' },
-  { value: 'normal', label: '常规' },
-  { value: 'low', label: '低优先级' },
+const PRIORITY_OPTIONS: SelectOption<TaskPriority>[] = [
+  { value: 'high', label: '高优先级', prefix: '!' },
+  { value: 'normal', label: '常规', prefix: '·' },
+  { value: 'low', label: '低优先级', prefix: '↓' },
 ];
 
-const HOUR_OPTIONS: { value: string; label: string }[] = [
-  { value: '', label: '未指定时间（全天）' },
-  ...Array.from({ length: 23 }, (_, i) => {
+const HOUR_OPTIONS: SelectOption<string>[] = [
+  { value: '', label: '未指定（全天）' },
+  ...Array.from({ length: 24 }, (_, i) => {
     const h = 8 + i * 0.5;
     const hh = String(Math.floor(h)).padStart(2, '0');
     const mm = h % 1 === 0 ? '00' : '30';
@@ -35,9 +38,25 @@ const HOUR_OPTIONS: { value: string; label: string }[] = [
   }),
 ];
 
+const DURATION_OPTIONS: SelectOption<string>[] = [
+  { value: '0.5', label: '0.5 小时' },
+  { value: '1', label: '1.0 小时' },
+  { value: '1.5', label: '1.5 小时' },
+  { value: '2', label: '2.0 小时' },
+  { value: '2.5', label: '2.5 小时' },
+  { value: '3', label: '3.0 小时' },
+  { value: '4', label: '4.0 小时' },
+  { value: '6', label: '6.0 小时' },
+];
+
+const INPUT_CLASS =
+  'w-full px-3 py-2 text-xs bg-black/[0.035] dark:bg-white/[0.05] border border-transparent hover:bg-black/[0.05] dark:hover:bg-white/[0.07] focus:bg-white dark:focus:bg-[#202022] focus:border-black/20 dark:focus:border-white/20 rounded-lg focus:outline-none transition-all';
+
 export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
   task,
   defaultDate,
+  defaultStartHour,
+  todayIso,
   projects,
   initialProjectId,
   onSave,
@@ -45,25 +64,44 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
   onClose,
 }) => {
   const [chosenProjectId, setChosenProjectId] = useState(
-    initialProjectId ?? projects?.[0]?.id ?? ''
+    initialProjectId || projects[0]?.id || ''
   );
   const [title, setTitle] = useState(task?.title ?? '');
   const [status, setStatus] = useState<TaskStatus>(task?.status ?? 'todo');
   const [priority, setPriority] = useState<TaskPriority>(task?.priority ?? 'normal');
-  const [scheduledDate, setScheduledDate] = useState(task?.scheduledDate ?? defaultDate);
+  const [scheduledDate, setScheduledDate] = useState(task ? task.scheduledDate : defaultDate);
   const [startHourStr, setStartHourStr] = useState(
-    task?.startHour !== undefined ? String(task.startHour) : ''
+    task?.startHour !== undefined
+      ? String(task.startHour)
+      : defaultStartHour !== undefined
+      ? String(defaultStartHour)
+      : ''
   );
   const [durationHours, setDurationHours] = useState(String(task?.durationHours ?? 1));
-  const [assignee, setAssignee] = useState(task?.assignee ?? '林澈');
+  const [assignee, setAssignee] = useState(
+    task?.assignee ?? projects.find((p) => p.id === initialProjectId)?.owner ?? '林澈'
+  );
   const [blockerNote, setBlockerNote] = useState(task?.blockerNote ?? '');
   const [notes, setNotes] = useState(task?.notes ?? '');
+  const [subtasks, setSubtasks] = useState<Subtask[]>(task?.subtasks ?? []);
+  const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const titleInputRef = useRef<HTMLInputElement>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    titleInputRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  const projectOptions: SelectOption<string>[] = projects.map((p) => ({
+    value: p.id,
+    prefix: p.code,
+    label: p.archived ? `${p.name}（已归档）` : p.name,
+  }));
+
+  const submitForm = () => {
     const trimmed = title.trim();
     if (!trimmed) return;
-    const parsedHour = startHourStr !== '' ? Number(startHourStr) : undefined;
+    const parsedHour = scheduledDate && startHourStr !== '' ? Number(startHourStr) : undefined;
     const parsedDuration = Math.max(0.5, Number(durationHours) || 1);
     onSave(
       {
@@ -76,225 +114,363 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
         assignee: assignee.trim() || '未指派',
         blockerNote: status === 'blocked' ? blockerNote.trim() : blockerNote.trim() || undefined,
         notes: notes.trim() || undefined,
+        subtasks: subtasks.length > 0 ? subtasks : undefined,
       },
       task?.id,
       chosenProjectId || undefined
     );
   };
 
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    submitForm();
+  };
+
+  const handleFormKeyDown = (e: React.KeyboardEvent) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      e.preventDefault();
+      submitForm();
+    }
+  };
+
+  const handleAddSubtask = () => {
+    const val = newSubtaskTitle.trim();
+    if (!val) return;
+    setSubtasks((prev) => [
+      ...prev,
+      { id: `st-${Date.now()}-${prev.length}`, title: val, done: false },
+    ]);
+    setNewSubtaskTitle('');
+  };
+
+  const handleToggleSubtask = (id: string) => {
+    setSubtasks((prev) => prev.map((s) => (s.id === id ? { ...s, done: !s.done } : s)));
+  };
+
+  const handleRemoveSubtask = (id: string) => {
+    setSubtasks((prev) => prev.filter((s) => s.id !== id));
+  };
+
+  const doneSubtasks = subtasks.filter((s) => s.done).length;
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 dark:bg-black/65 p-4"
+      className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/28 dark:bg-black/62 p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg bg-[#FAFAF9] dark:bg-[#161615] border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-neutral-100 rounded-sm"
+        className="modal-card w-full max-w-lg max-h-[88vh] flex flex-col bg-white dark:bg-[#18181A] border border-black/[0.08] dark:border-white/[0.1] text-neutral-900 dark:text-neutral-100 rounded-2xl shadow-[0_24px_60px_-14px_rgba(0,0,0,0.2)] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.75)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={handleFormKeyDown}
         role="dialog"
         aria-modal="true"
         aria-label={task ? '编辑任务' : '新增任务'}
       >
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-neutral-200 dark:border-neutral-800">
-          <h3 className="text-sm font-semibold tracking-tight">
-            {task ? '编辑任务档案' : '新增任务'}
-          </h3>
+        <div className="flex items-center justify-between px-5 py-4 border-b border-black/[0.06] dark:border-white/[0.07] shrink-0 select-none">
+          <div className="flex items-center gap-2.5">
+            <h3 className="text-sm font-semibold tracking-tight">
+              {task ? '编辑任务档案' : '新增任务'}
+            </h3>
+            <span className="font-mono text-[10px] px-1.5 py-0.5 bg-black/[0.04] dark:bg-white/[0.07] text-neutral-400 rounded-md">
+              ⌘↵ 保存
+            </span>
+          </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors cursor-pointer"
+            className="p-1.5 text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] rounded-lg transition-colors cursor-pointer"
             aria-label="关闭"
           >
-            <X className="w-4 h-4" />
+            <X strokeWidth={1.7} className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          {projects && projects.length > 0 && !task && (
+        <form onSubmit={handleSubmit} className="flex-1 min-h-0 flex flex-col">
+          <div className="flex-1 overflow-y-auto p-5 space-y-4">
+            {/* Project Picker */}
+            {projects.length > 0 && (
+              <div>
+                <label className="block text-[11px] font-medium text-neutral-400 dark:text-neutral-500 mb-1.5 select-none">
+                  归属项目档案
+                </label>
+                <ArchivalSelect
+                  value={chosenProjectId}
+                  options={projectOptions}
+                  onChange={setChosenProjectId}
+                  ariaLabel="归属项目档案"
+                />
+              </div>
+            )}
+
+            {/* Title */}
             <div>
-              <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1.5">
-                归属项目档案
+              <label className="block text-[11px] font-medium text-neutral-400 dark:text-neutral-500 mb-1.5 select-none">
+                任务名称
               </label>
-              <select
-                value={chosenProjectId}
-                onChange={(e) => setChosenProjectId(e.target.value)}
-                className="w-full px-2.5 py-2 text-xs bg-white dark:bg-[#1D1D1C] border border-neutral-300 dark:border-neutral-700 rounded-sm focus:outline-none focus:border-neutral-900 dark:focus:border-neutral-200"
-              >
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.code} · {p.name}
-                  </option>
-                ))}
-              </select>
+              <input
+                ref={titleInputRef}
+                type="text"
+                required
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="输入具体的任务描述…"
+                className="w-full px-3 py-2.5 text-sm font-medium bg-black/[0.035] dark:bg-white/[0.05] border border-transparent hover:bg-black/[0.05] dark:hover:bg-white/[0.07] focus:bg-white dark:focus:bg-[#202022] focus:border-black/20 dark:focus:border-white/20 rounded-xl focus:outline-none transition-all"
+              />
             </div>
-          )}
 
-          <div>
-            <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1.5">
-              任务名称
-            </label>
-            <input
-              type="text"
-              autoFocus
-              required
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="输入具体的任务描述..."
-              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#1D1D1C] border border-neutral-300 dark:border-neutral-700 rounded-sm focus:outline-none focus:border-neutral-900 dark:focus:border-neutral-200"
-            />
-          </div>
+            {/* Status + Priority & Assignee */}
+            <div className="grid grid-cols-2 gap-3.5">
+              <div>
+                <label className="block text-[11px] font-medium text-neutral-400 dark:text-neutral-500 mb-1.5 select-none">
+                  当前状态
+                </label>
+                <div className="grid grid-cols-2 gap-1 p-1 bg-black/[0.04] dark:bg-white/[0.06] rounded-xl select-none">
+                  {STATUS_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setStatus(opt.value)}
+                      className={`px-2 py-1.5 text-xs rounded-lg transition-all whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-1 ${
+                        status === opt.value
+                          ? 'bg-white dark:bg-[#2A2A2D] text-neutral-950 dark:text-white font-medium shadow-[0_1px_3px_rgba(0,0,0,0.08)]'
+                          : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200'
+                      }`}
+                    >
+                      <span className="font-mono text-[10px] opacity-65">{opt.symbol}</span>
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1.5">
-                当前状态
-              </label>
-              <div className="grid grid-cols-2 gap-1 p-1 bg-neutral-200/70 dark:bg-neutral-800/80 rounded-sm">
-                {STATUS_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setStatus(opt.value)}
-                    className={`px-2 py-1.5 text-xs font-medium rounded-sm transition-colors whitespace-nowrap cursor-pointer ${
-                      status === opt.value
-                        ? 'bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-950'
-                        : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+              <div>
+                <label className="block text-[11px] font-medium text-neutral-400 dark:text-neutral-500 mb-1.5 select-none">
+                  优先级与负责人
+                </label>
+                <div className="space-y-2">
+                  <ArchivalSelect
+                    value={priority}
+                    options={PRIORITY_OPTIONS}
+                    onChange={setPriority}
+                    ariaLabel="任务优先级"
+                  />
+                  <input
+                    type="text"
+                    value={assignee}
+                    onChange={(e) => setAssignee(e.target.value)}
+                    placeholder="负责人"
+                    className={INPUT_CLASS}
+                  />
+                </div>
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1.5">
-                优先级与负责人
-              </label>
-              <div className="space-y-2">
-                <select
-                  value={priority}
-                  onChange={(e) => setPriority(e.target.value as TaskPriority)}
-                  className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-[#1D1D1C] border border-neutral-300 dark:border-neutral-700 rounded-sm focus:outline-none focus:border-neutral-900 dark:focus:border-neutral-200"
-                >
-                  {PRIORITY_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={assignee}
-                  onChange={(e) => setAssignee(e.target.value)}
-                  placeholder="负责人"
-                  className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-[#1D1D1C] border border-neutral-300 dark:border-neutral-700 rounded-sm focus:outline-none focus:border-neutral-900 dark:focus:border-neutral-200"
+            {/* Schedule Date / Time / Duration */}
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium text-neutral-400 dark:text-neutral-500 mb-1.5 select-none">
+                  安排日期
+                </label>
+                <ArchivalDatePicker
+                  value={scheduledDate}
+                  todayIso={todayIso}
+                  allowClear
+                  placeholder="未排期"
+                  onChange={(iso) => {
+                    setScheduledDate(iso);
+                    if (!iso) setStartHourStr('');
+                  }}
+                  ariaLabel="任务安排日期"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-neutral-400 dark:text-neutral-500 mb-1.5 select-none">
+                  开始时间
+                </label>
+                <ArchivalSelect
+                  value={scheduledDate ? startHourStr : ''}
+                  options={HOUR_OPTIONS}
+                  disabled={!scheduledDate}
+                  mono
+                  onChange={setStartHourStr}
+                  ariaLabel="开始时间"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-neutral-400 dark:text-neutral-500 mb-1.5 select-none">
+                  预计时长
+                </label>
+                <ArchivalSelect
+                  value={durationHours}
+                  options={DURATION_OPTIONS}
+                  disabled={!scheduledDate || startHourStr === ''}
+                  mono
+                  onChange={setDurationHours}
+                  ariaLabel="预计时长"
                 />
               </div>
             </div>
-          </div>
 
-          <div className="grid grid-cols-3 gap-3">
+            {/* Blocker Note */}
+            {status === 'blocked' && (
+              <div>
+                <label className="block text-[11px] font-medium text-neutral-700 dark:text-neutral-300 mb-1.5 select-none">
+                  卡点说明
+                </label>
+                <input
+                  type="text"
+                  value={blockerNote}
+                  onChange={(e) => setBlockerNote(e.target.value)}
+                  placeholder="记录阻滞原因、依赖方或解决条件…"
+                  className="w-full px-3 py-2 text-xs bg-white dark:bg-[#202022] border border-dashed border-neutral-400 dark:border-neutral-500 rounded-lg focus:outline-none focus:border-neutral-900 dark:focus:border-neutral-200"
+                />
+              </div>
+            )}
+
+            {/* Subtasks Checklist */}
             <div>
-              <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1.5">
-                安排日期
-              </label>
-              <input
-                type="date"
-                value={scheduledDate}
-                onChange={(e) => setScheduledDate(e.target.value)}
-                className="w-full px-2.5 py-1.5 text-xs font-mono bg-white dark:bg-[#1D1D1C] border border-neutral-300 dark:border-neutral-700 rounded-sm focus:outline-none focus:border-neutral-900 dark:focus:border-neutral-200"
-              />
-            </div>
+              <div className="flex items-center justify-between mb-1.5 select-none">
+                <label className="text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
+                  执行清单
+                </label>
+                {subtasks.length > 0 && (
+                  <span className="font-mono text-[11px] text-neutral-400 dark:text-neutral-500">
+                    {doneSubtasks}/{subtasks.length}
+                  </span>
+                )}
+              </div>
 
-            <div>
-              <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1.5">
-                开始时间
-              </label>
-              <select
-                value={startHourStr}
-                onChange={(e) => setStartHourStr(e.target.value)}
-                className="w-full px-2.5 py-1.5 text-xs font-mono bg-white dark:bg-[#1D1D1C] border border-neutral-300 dark:border-neutral-700 rounded-sm focus:outline-none focus:border-neutral-900 dark:focus:border-neutral-200"
-              >
-                {HOUR_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+              {subtasks.length > 0 && (
+                <div className="mb-2 rounded-xl bg-black/[0.025] dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.06] divide-y divide-black/[0.04] dark:divide-white/[0.05]">
+                  {subtasks.map((st) => (
+                    <div
+                      key={st.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2 group/st"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleToggleSubtask(st.id)}
+                        className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                      >
+                        <span
+                          className={`w-3.5 h-3.5 shrink-0 border rounded-[4px] flex items-center justify-center transition-colors ${
+                            st.done
+                              ? 'bg-[#18181A] border-[#18181A] text-white dark:bg-[#F4F4F5] dark:border-[#F4F4F5] dark:text-[#111112]'
+                              : 'border-neutral-300 dark:border-neutral-600'
+                          }`}
+                        >
+                          {st.done && <Check strokeWidth={2.2} className="w-2.5 h-2.5" />}
+                        </span>
+                        <span
+                          className={`text-xs truncate ${
+                            st.done
+                              ? 'line-through text-neutral-400 dark:text-neutral-500'
+                              : 'text-neutral-800 dark:text-neutral-200'
+                          }`}
+                        >
+                          {st.title}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveSubtask(st.id)}
+                        className="p-0.5 text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 opacity-0 group-hover/st:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                        aria-label="删除子步骤"
+                      >
+                        <X strokeWidth={1.7} className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
 
-            <div>
-              <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1.5">
-                时长（小时）
-              </label>
-              <select
-                value={durationHours}
-                disabled={startHourStr === ''}
-                onChange={(e) => setDurationHours(e.target.value)}
-                className="w-full px-2.5 py-1.5 text-xs font-mono bg-white dark:bg-[#1D1D1C] border border-neutral-300 dark:border-neutral-700 rounded-sm disabled:opacity-40 focus:outline-none focus:border-neutral-900 dark:focus:border-neutral-200"
-              >
-                <option value="0.5">0.5h</option>
-                <option value="1">1.0h</option>
-                <option value="1.5">1.5h</option>
-                <option value="2">2.0h</option>
-                <option value="3">3.0h</option>
-                <option value="4">4.0h</option>
-              </select>
-            </div>
-          </div>
-
-          {status === 'blocked' && (
-            <div>
-              <label className="block text-xs text-neutral-700 dark:text-neutral-300 font-medium mb-1.5">
-                卡点说明
-              </label>
-              <input
-                type="text"
-                value={blockerNote}
-                onChange={(e) => setBlockerNote(e.target.value)}
-                placeholder="记录阻滞原因、依赖方或解决条件..."
-                className="w-full px-3 py-2 text-xs bg-white dark:bg-[#1D1D1C] border border-neutral-900 dark:border-neutral-300 rounded-sm focus:outline-none"
-              />
-            </div>
-          )}
-
-          <div>
-            <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1.5">
-              补充备注
-            </label>
-            <textarea
-              rows={2}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="可选：细节记录、验收标准..."
-              className="w-full px-3 py-2 text-xs bg-white dark:bg-[#1D1D1C] border border-neutral-300 dark:border-neutral-700 rounded-sm resize-none focus:outline-none focus:border-neutral-900 dark:focus:border-neutral-200"
-            />
-          </div>
-
-          <div className="flex items-center justify-between pt-2 border-t border-neutral-200 dark:border-neutral-800">
-            <div>
-              {task && onDelete && (
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={newSubtaskTitle}
+                  onChange={(e) => setNewSubtaskTitle(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) {
+                      e.preventDefault();
+                      handleAddSubtask();
+                    }
+                  }}
+                  placeholder="添加子步骤，按回车追加…"
+                  className={INPUT_CLASS}
+                />
                 <button
                   type="button"
-                  onClick={() => onDelete(task.id)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 border border-transparent hover:border-neutral-300 dark:hover:border-neutral-700 rounded-sm transition-colors cursor-pointer"
+                  onClick={handleAddSubtask}
+                  disabled={!newSubtaskTitle.trim()}
+                  className="inline-flex items-center gap-1 px-3 py-2 text-xs bg-black/[0.045] dark:bg-white/[0.07] hover:bg-black/[0.08] dark:hover:bg-white/[0.12] disabled:opacity-35 rounded-lg transition-colors cursor-pointer select-none whitespace-nowrap"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  删除任务
+                  <Plus strokeWidth={1.7} className="w-3.5 h-3.5" />
+                  添加
                 </button>
+              </div>
+            </div>
+
+            {/* Notes */}
+            <div>
+              <label className="block text-[11px] font-medium text-neutral-400 dark:text-neutral-500 mb-1.5 select-none">
+                补充备注
+              </label>
+              <textarea
+                rows={2}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="可选：细节记录、验收标准…"
+                className={`${INPUT_CLASS} resize-none`}
+              />
+            </div>
+          </div>
+
+          {/* Sticky Footer */}
+          <div className="flex items-center justify-between px-5 py-3.5 border-t border-black/[0.06] dark:border-white/[0.07] bg-[#FAFAFB] dark:bg-[#141416] shrink-0 select-none">
+            <div>
+              {task && onDelete && (
+                !confirmDelete ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(true)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Trash2 strokeWidth={1.7} className="w-3.5 h-3.5" />
+                    删除任务
+                  </button>
+                ) : (
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onDelete(task.id)}
+                      className="px-3 py-1.5 text-xs font-medium bg-[#18181A] text-white dark:bg-[#F4F4F5] dark:text-[#111112] rounded-lg cursor-pointer"
+                    >
+                      确认删除
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(false)}
+                      className="px-2 py-1.5 text-xs text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 cursor-pointer"
+                    >
+                      保留
+                    </button>
+                  </div>
+                )
               )}
             </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-1.5 text-xs font-medium text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors cursor-pointer"
+                className="px-3.5 py-1.5 text-xs font-medium text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] rounded-lg transition-colors cursor-pointer"
               >
                 取消
               </button>
               <button
                 type="submit"
-                className="px-4 py-1.5 text-xs font-medium bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-950 hover:bg-neutral-800 dark:hover:bg-neutral-200 rounded-sm transition-colors cursor-pointer"
+                className="px-4 py-1.5 text-xs font-medium bg-[#18181A] text-white dark:bg-[#F4F4F5] dark:text-[#111112] hover:bg-neutral-800 dark:hover:bg-white rounded-lg shadow-[0_1px_2px_rgba(0,0,0,0.12)] transition-colors cursor-pointer"
               >
                 {task ? '保存修改' : '添加至档案'}
               </button>

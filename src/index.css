@@ -3,8 +3,8 @@
 
 @layer base {
   :root {
-    --font-sans: "Plus Jakarta Sans", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --font-sans: "Plus Jakarta Sans", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
 
   html,
@@ -16,15 +16,31 @@
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    overscroll-behavior: none;
   }
 
   .font-mono {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+
+  /* Refined keyboard focus rings */
+  button:focus-visible,
+  [role="button"]:focus-visible,
+  [role="menuitem"]:focus-visible {
+    outline: 1.5px solid rgba(24, 24, 27, 0.45);
+    outline-offset: 2px;
+  }
+
+  .dark button:focus-visible,
+  .dark [role="button"]:focus-visible,
+  .dark [role="menuitem"]:focus-visible {
+    outline: 1.5px solid rgba(244, 244, 245, 0.45);
+    outline-offset: 2px;
+  }
 }
 
-/* Subtle flat archival scrollbar */
+/* Whisper-quiet modern scrollbar */
 ::-webkit-scrollbar {
   width: 5px;
   height: 5px;
@@ -35,18 +51,19 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(120, 120, 116, 0.28);
+  background: rgba(120, 120, 126, 0.22);
+  border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(120, 120, 116, 0.5);
+  background: rgba(120, 120, 126, 0.42);
 }
 
-/* Smooth archive pull-out & unfold transitions */
+/* Smooth, snappy archive pull-out & unfold transitions */
 .folio-expand-grid {
   display: grid;
   grid-template-rows: minmax(0, 0fr);
-  transition: grid-template-rows 300ms cubic-bezier(0.16, 1, 0.3, 1), opacity 220ms ease;
+  transition: grid-template-rows 220ms cubic-bezier(0.2, 0.9, 0.3, 1), opacity 160ms ease;
   opacity: 0;
 }
 
@@ -60,8 +77,57 @@
   min-height: 0;
 }
 
+/* Instant GPU-only modal & popover animations (no blur stall) */
+@keyframes modalBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modalCardIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes archivalPopIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -2px, 0) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.modal-backdrop {
+  animation: modalBackdropIn 90ms ease-out both;
+}
+
+.modal-card {
+  animation: modalCardIn 115ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.archival-popover {
+  animation: archivalPopIn 110ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .folio-expand-grid,
+  .modal-backdrop,
+  .modal-card,
+  .archival-popover,
   * {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
