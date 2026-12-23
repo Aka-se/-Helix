@@ -1,0 +1,6 @@
+{
+  "name": "Helix — 单色档案式项目管理工作区",
+  "description": "极简、单色、平面化的桌面项目管理与日程工作区，采用档案抽取式连续展开交互。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
