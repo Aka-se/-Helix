@@ -154,6 +154,7 @@ export const BlueprintPlane: React.FC<BlueprintPlaneProps> = ({
   const [newFileRole, setNewFileRole] = useState<BlueprintFileRole>('drawing');
   const [newFileVersion, setNewFileVersion] = useState('V1');
   const [newTaskTitleDraft, setNewTaskTitleDraft] = useState('');
+  const [labelDraft, setLabelDraft] = useState('');
   const [isSyncingNanoFile, setIsSyncingNanoFile] = useState(false);
 
   // Asset rendering state
@@ -166,6 +167,14 @@ export const BlueprintPlane: React.FC<BlueprintPlaneProps> = ({
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
+  const [dragDraft, setDragDraft] = useState<{
+    id: string;
+    patch: Partial<BlueprintAnnotation>;
+  } | null>(null);
+  const dragDraftRef = useRef<{
+    id: string;
+    patch: Partial<BlueprintAnnotation>;
+  } | null>(null);
   const [draftZone, setDraftZone] = useState<{
     startX: number;
     startY: number;
@@ -269,10 +278,10 @@ export const BlueprintPlane: React.FC<BlueprintPlaneProps> = ({
 
   const sheetAnnotations = useMemo(() => {
     if (!activeSheet) return [];
-    return annotations.filter(
-      (a) => a.sheetId === activeSheet.id && (a.pageIndex || 1) === pageIndex
-    );
-  }, [annotations, activeSheet, pageIndex]);
+    return annotations
+      .filter((a) => a.sheetId === activeSheet.id && (a.pageIndex || 1) === pageIndex)
+      .map((a) => (dragDraft && dragDraft.id === a.id ? { ...a, ...dragDraft.patch } : a));
+  }, [annotations, activeSheet, pageIndex, dragDraft]);
 
   const visibleAnnotations = useMemo(() => {
     return sheetAnnotations.filter((ann) => {
@@ -294,6 +303,10 @@ export const BlueprintPlane: React.FC<BlueprintPlaneProps> = ({
     () => sheetAnnotations.find((a) => a.id === selectedAnnotationId) ?? null,
     [sheetAnnotations, selectedAnnotationId]
   );
+
+  useEffect(() => {
+    setLabelDraft(selectedAnnotation?.label ?? '');
+  }, [selectedAnnotation?.id, selectedAnnotation?.label]);
 
   // Helpers to mutate project blueprint state cleanly
   const updateAnnotations = useCallback(
@@ -665,26 +678,33 @@ export const BlueprintPlane: React.FC<BlueprintPlaneProps> = ({
       const rect = el.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
 
+      let nextPatch: Partial<BlueprintAnnotation> | null = null;
       if (drag.mode === 'move') {
         const dxPct = ((e.clientX - drag.startClientX) / rect.width) * 100;
         const dyPct = ((e.clientY - drag.startClientY) / rect.height) * 100;
-        updateSingleAnnotation(drag.id, {
+        nextPatch = {
           x: clampPct(drag.origX + dxPct),
           y: clampPct(drag.origY + dyPct),
-        });
+        };
       } else if (drag.mode === 'resize') {
         const dxPct = ((e.clientX - drag.startClientX) / rect.width) * 100;
         const dyPct = ((e.clientY - drag.startClientY) / rect.height) * 100;
-        updateSingleAnnotation(drag.id, {
+        nextPatch = {
           width: Math.round(Math.min(95, Math.max(4, drag.origW + dxPct)) * 100) / 100,
           height: Math.round(Math.min(95, Math.max(4, drag.origH + dyPct)) * 100) / 100,
-        });
+        };
       } else if (drag.mode === 'rotate') {
         const centerX = rect.left + (drag.origX / 100) * rect.width;
         const centerY = rect.top + (drag.origY / 100) * rect.height;
         const rad = Math.atan2(e.clientY - centerY, e.clientX - centerX);
         const deg = Math.round(((rad * 180) / Math.PI + 360) % 360);
-        updateSingleAnnotation(drag.id, { angle: deg });
+        nextPatch = { angle: deg };
+      }
+
+      if (nextPatch) {
+        const draft = { id: drag.id, patch: nextPatch };
+        dragDraftRef.current = draft;
+        setDragDraft(draft);
       }
       return;
     }
@@ -707,6 +727,12 @@ export const BlueprintPlane: React.FC<BlueprintPlaneProps> = ({
   const handleSheetPointerUp = () => {
     if (markerDragRef.current) {
       markerDragRef.current = null;
+      const pending = dragDraftRef.current;
+      dragDraftRef.current = null;
+      setDragDraft(null);
+      if (pending) {
+        updateSingleAnnotation(pending.id, pending.patch);
+      }
       return;
     }
     if (isPanning) {
@@ -1816,10 +1842,21 @@ export const BlueprintPlane: React.FC<BlueprintPlaneProps> = ({
 
               <input
                 type="text"
-                value={selectedAnnotation.label}
-                onChange={(e) =>
-                  updateSingleAnnotation(selectedAnnotation.id, { label: e.target.value })
-                }
+                value={labelDraft}
+                onChange={(e) => setLabelDraft(e.target.value)}
+                onBlur={() => {
+                  const trimmed = labelDraft.trim();
+                  if (trimmed && trimmed !== selectedAnnotation.label) {
+                    updateSingleAnnotation(selectedAnnotation.id, { label: trimmed });
+                  } else {
+                    setLabelDraft(selectedAnnotation.label);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    (e.currentTarget as HTMLInputElement).blur();
+                  }
+                }}
                 placeholder="标注名称"
                 className="min-w-[120px] flex-1 px-2 py-1 text-xs font-medium bg-white dark:bg-[#222226] border border-black/[0.08] dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-neutral-500"
               />

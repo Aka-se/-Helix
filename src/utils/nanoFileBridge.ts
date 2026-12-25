@@ -56,11 +56,37 @@ export function saveNanoFileBridgeConfig(config: NanoFileBridgeConfig): NanoFile
   return normalized;
 }
 
+function isAllowedBridgeHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  if (host === '127.0.0.1' || host === 'localhost' || host === '[::1]' || host === '::1') {
+    return true;
+  }
+  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  const m172 = /^172\.(\d{1,2})\.\d{1,3}\.\d{1,3}$/.exec(host);
+  if (m172) {
+    const second = Number(m172[1]);
+    if (second >= 16 && second <= 31) return true;
+  }
+  return false;
+}
+
 export function normalizeBridgeUrl(input: string): string {
   const trimmed = (input || '').trim().replace(/\/+$/, '');
   if (!trimmed) return DEFAULT_NANOFILE_BRIDGE_URL;
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  return `http://${trimmed}`;
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (
+      (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+      !isAllowedBridgeHost(parsed.hostname)
+    ) {
+      return DEFAULT_NANOFILE_BRIDGE_URL;
+    }
+    return parsed.origin;
+  } catch {
+    return DEFAULT_NANOFILE_BRIDGE_URL;
+  }
 }
 
 async function fetchWithTimeout(
@@ -131,17 +157,20 @@ export async function fetchProjectFilesFromNanoFile(
     const normalizedFiles: BlueprintFileRef[] = payload.files
       .filter((item) => item && typeof item.name === 'string' && item.name.trim())
       .slice(0, 40)
-      .map((item, idx) => ({
-        id:
-          typeof item.id === 'string' && item.id.trim()
-            ? item.id.trim().slice(0, 64)
-            : `nf_${idx}_${Date.now().toString(36)}`,
-        name: item.name.trim().slice(0, 120),
-        role: VALID_ROLES.has(item.role) ? item.role : 'other',
-        ...(item.version ? { version: String(item.version).slice(0, 24) } : {}),
-        changed: Boolean(item.changed),
-        ...(item.note ? { note: String(item.note).slice(0, 160) } : {}),
-      }));
+      .map((item, idx) => {
+        const cleanId =
+          typeof item.id === 'string'
+            ? item.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64)
+            : '';
+        return {
+          id: cleanId || `nf_${idx}_${Date.now().toString(36)}`,
+          name: item.name.trim().slice(0, 120),
+          role: VALID_ROLES.has(item.role) ? item.role : 'other',
+          ...(item.version ? { version: String(item.version).slice(0, 24) } : {}),
+          changed: Boolean(item.changed),
+          ...(item.note ? { note: String(item.note).slice(0, 160) } : {}),
+        };
+      });
     return {
       ok: true,
       files: normalizedFiles,

@@ -670,7 +670,53 @@ export function mergeProjectArchives(existing: Project[], incoming: Project[]): 
       }
     });
 
-    if (projectAddedTasks > 0 || msOrder.length > (current.milestones?.length ?? 0)) {
+    // Merge blueprints, blueprintAnnotations, and fileRefs by ID
+    const bpMap = new Map<string, BlueprintSheet>();
+    const bpOrder: string[] = [];
+    (current.blueprints ?? []).forEach((b) => {
+      bpMap.set(b.id, b);
+      bpOrder.push(b.id);
+    });
+    (inc.blueprints ?? []).forEach((b) => {
+      if (!bpMap.has(b.id)) {
+        bpMap.set(b.id, b);
+        bpOrder.push(b.id);
+      }
+    });
+
+    const annMap = new Map<string, BlueprintAnnotation>();
+    const annOrder: string[] = [];
+    (current.blueprintAnnotations ?? []).forEach((a) => {
+      annMap.set(a.id, a);
+      annOrder.push(a.id);
+    });
+    (inc.blueprintAnnotations ?? []).forEach((a) => {
+      if (!annMap.has(a.id)) {
+        annMap.set(a.id, a);
+        annOrder.push(a.id);
+      }
+    });
+
+    const refMap = new Map<string, BlueprintFileRef>();
+    const refOrder: string[] = [];
+    (current.fileRefs ?? []).forEach((f) => {
+      refMap.set(f.id, f);
+      refOrder.push(f.id);
+    });
+    (inc.fileRefs ?? []).forEach((f) => {
+      if (!refMap.has(f.id)) {
+        refMap.set(f.id, f);
+        refOrder.push(f.id);
+      }
+    });
+
+    if (
+      projectAddedTasks > 0 ||
+      msOrder.length > (current.milestones?.length ?? 0) ||
+      bpOrder.length > (current.blueprints?.length ?? 0) ||
+      annOrder.length > (current.blueprintAnnotations?.length ?? 0) ||
+      refOrder.length > (current.fileRefs?.length ?? 0)
+    ) {
       updatedProjects += 1;
       addedTasks += projectAddedTasks;
     }
@@ -679,6 +725,11 @@ export function mergeProjectArchives(existing: Project[], incoming: Project[]): 
       ...current,
       tasks: taskOrder.map((id) => taskMap.get(id)!),
       milestones: msOrder.map((id) => msMap.get(id)!),
+      ...(bpOrder.length > 0 ? { blueprints: bpOrder.map((id) => bpMap.get(id)!) } : {}),
+      ...(annOrder.length > 0
+        ? { blueprintAnnotations: annOrder.map((id) => annMap.get(id)!) }
+        : {}),
+      ...(refOrder.length > 0 ? { fileRefs: refOrder.map((id) => refMap.get(id)!) } : {}),
     });
   });
 
