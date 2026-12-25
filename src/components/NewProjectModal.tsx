@@ -1,13 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { Project } from '../types';
+import { Project, UiStyle } from '../types';
 import { addDays } from '../utils/date';
+import {
+  getModalFooterClass,
+  getModalHeaderClass,
+  getModalSurfaceClass,
+  getPrimaryBtnClass,
+} from '../utils/themeStyles';
 import { ArchivalDatePicker } from './ArchivalControls';
 
 interface NewProjectModalProps {
   nextCode: string;
   nextShade: Project['swatchShade'];
   todayIso: string;
+  uiStyle?: UiStyle;
   onCreate: (project: Project) => void;
   onClose: () => void;
 }
@@ -27,6 +34,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
   nextCode,
   nextShade,
   todayIso,
+  uiStyle = 'macos',
   onCreate,
   onClose,
 }) => {
@@ -47,13 +55,22 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
 
   const submitCreate = () => {
     if (!name.trim()) return;
+    const msTitle = nextMilestone.trim() || '待定节点';
     onCreate({
       id: `proj-${Date.now()}`,
       code: code.trim() || nextCode,
       name: name.trim(),
       currentStage: currentStage.trim() || '立项',
-      nextMilestone: nextMilestone.trim() || '待定节点',
+      nextMilestone: msTitle,
       nextMilestoneDate,
+      milestones: [
+        {
+          id: `ms-${Date.now()}`,
+          title: msTitle,
+          date: nextMilestoneDate,
+          done: false,
+        },
+      ],
       keyBlocker: keyBlocker.trim(),
       owner: owner.trim() || '未指定',
       summary: summary.trim() || '新建项目档案',
@@ -69,11 +86,13 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
 
   return (
     <div
-      className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/28 dark:bg-black/62 p-4"
+      className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/28 dark:bg-black/62 p-2.5 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="modal-card w-full max-w-md bg-white dark:bg-[#18181A] border border-black/[0.08] dark:border-white/[0.1] text-neutral-900 dark:text-neutral-100 rounded-2xl shadow-[0_24px_60px_-14px_rgba(0,0,0,0.2)] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.75)] overflow-hidden"
+        className={`modal-card w-full max-w-md max-h-[90dvh] flex flex-col text-neutral-900 dark:text-neutral-100 overflow-hidden ${getModalSurfaceClass(
+          uiStyle
+        )}`}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
@@ -85,9 +104,19 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
         aria-modal="true"
         aria-label="新建项目档案"
       >
-        <div className="flex items-center justify-between px-5 py-4 border-b border-black/[0.06] dark:border-white/[0.07] select-none">
+        <div
+          className={`flex items-center justify-between px-5 py-4 border-b select-none ${getModalHeaderClass(
+            uiStyle
+          )}`}
+        >
           <div className="flex items-center gap-2.5">
-            <span className="font-mono text-[11px] font-semibold px-2 py-0.5 bg-[#18181A] text-white dark:bg-[#F4F4F5] dark:text-[#111112] rounded-md">
+            <span
+              className={`font-mono text-[11px] font-semibold px-2 py-0.5 rounded-md ${
+                uiStyle === 'helix'
+                  ? 'bg-[#18181A] text-white dark:bg-[#F4F4F5] dark:text-[#111112]'
+                  : 'bg-[#1C1C1E] text-white dark:bg-[#F2F2F4] dark:text-[#161617]'
+              }`}
+            >
               {code.trim() || nextCode}
             </span>
             <h3 className="text-sm font-semibold tracking-tight">新建项目档案</h3>
@@ -105,8 +134,8 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit}>
-          <div className="p-5 space-y-3.5">
+        <form onSubmit={handleSubmit} className="flex-1 min-h-0 flex flex-col">
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3.5">
             <div className="grid grid-cols-[76px_1fr] gap-2.5">
               <div>
                 <label className="block text-[11px] font-medium text-neutral-400 dark:text-neutral-500 mb-1.5 select-none">
@@ -237,7 +266,11 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-black/[0.06] dark:border-white/[0.07] bg-[#FAFAFB] dark:bg-[#141416] select-none">
+          <div
+            className={`flex items-center justify-end gap-2 px-5 py-3.5 border-t select-none ${getModalFooterClass(
+              uiStyle
+            )}`}
+          >
             <button
               type="button"
               onClick={onClose}
@@ -247,7 +280,9 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
             </button>
             <button
               type="submit"
-              className="px-4 py-1.5 text-xs font-medium bg-[#18181A] text-white dark:bg-[#F4F4F5] dark:text-[#111112] hover:bg-neutral-800 dark:hover:bg-white rounded-lg shadow-[0_1px_2px_rgba(0,0,0,0.12)] cursor-pointer transition-colors"
+              className={`px-4 py-1.5 text-xs font-medium cursor-pointer transition-colors ${getPrimaryBtnClass(
+                uiStyle
+              )}`}
             >
               入档并展开
             </button>

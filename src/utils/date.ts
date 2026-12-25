@@ -27,6 +27,43 @@ export function addDays(iso: string, delta: number): string {
   return formatISODate(d);
 }
 
+export function addMonths(iso: string, delta: number): string {
+  const d = parseISODate(iso);
+  const targetDay = d.getDate();
+  const targetMonth = d.getMonth() + delta;
+  const firstOfTarget = new Date(d.getFullYear(), targetMonth, 1);
+  const daysInTargetMonth = new Date(
+    firstOfTarget.getFullYear(),
+    firstOfTarget.getMonth() + 1,
+    0
+  ).getDate();
+  firstOfTarget.setDate(Math.min(targetDay, daysInTargetMonth));
+  return formatISODate(firstOfTarget);
+}
+
+export function getRelativeDaysInfo(
+  targetIso: string,
+  todayIso: string
+): { label: string; urgent: boolean; overdue: boolean } {
+  if (!targetIso) return { label: '未设节点', urgent: false, overdue: false };
+  const target = parseISODate(targetIso);
+  const today = parseISODate(todayIso);
+  const diffDays = Math.round((target.getTime() - today.getTime()) / 86_400_000);
+  if (diffDays < 0) {
+    return { label: `逾期 ${Math.abs(diffDays)}天`, urgent: true, overdue: true };
+  }
+  if (diffDays === 0) {
+    return { label: '今日到期', urgent: true, overdue: false };
+  }
+  if (diffDays === 1) {
+    return { label: '明天', urgent: true, overdue: false };
+  }
+  if (diffDays <= 7) {
+    return { label: `剩 ${diffDays}天`, urgent: diffDays <= 2, overdue: false };
+  }
+  return { label: formatShortDate(targetIso), urgent: false, overdue: false };
+}
+
 export function getNextMondayISO(fromIso: string): string {
   const d = parseISODate(fromIso);
   const day = d.getDay(); // 0 = Sun, 1 = Mon...

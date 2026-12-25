@@ -1,7 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Plus, Trash2, X } from 'lucide-react';
-import { Project, Subtask, Task, TaskPriority, TaskStatus } from '../types';
+import { Project, Subtask, Task, TaskPriority, TaskStatus, UiStyle } from '../types';
+import {
+  getCheckboxCheckedClass,
+  getCheckboxShapeClass,
+  getModalFooterClass,
+  getModalHeaderClass,
+  getModalSurfaceClass,
+  getPrimaryBtnClass,
+} from '../utils/themeStyles';
 import { ArchivalDatePicker, ArchivalSelect, SelectOption } from './ArchivalControls';
+import { PriorityIcon } from './PriorityIcon';
 
 interface TaskEditorModalProps {
   task: Task | null;
@@ -10,6 +19,7 @@ interface TaskEditorModalProps {
   todayIso: string;
   projects: Project[];
   initialProjectId: string;
+  uiStyle?: UiStyle;
   onSave: (taskData: Omit<Task, 'id'>, existingId?: string, chosenProjectId?: string) => void;
   onDelete?: (taskId: string) => void;
   onClose: () => void;
@@ -22,16 +32,16 @@ const STATUS_OPTIONS: { value: TaskStatus; label: string; symbol: string }[] = [
   { value: 'done', label: '已完成', symbol: '●' },
 ];
 
-const PRIORITY_OPTIONS: SelectOption<TaskPriority>[] = [
-  { value: 'high', label: '高优先级', prefix: '!' },
-  { value: 'normal', label: '常规', prefix: '·' },
-  { value: 'low', label: '低优先级', prefix: '↓' },
+const PRIORITY_OPTIONS: { value: TaskPriority; label: string }[] = [
+  { value: 'high', label: '高' },
+  { value: 'normal', label: '常规' },
+  { value: 'low', label: '低' },
 ];
 
 const HOUR_OPTIONS: SelectOption<string>[] = [
   { value: '', label: '未指定（全天）' },
-  ...Array.from({ length: 24 }, (_, i) => {
-    const h = 8 + i * 0.5;
+  ...Array.from({ length: 36 }, (_, i) => {
+    const h = 6 + i * 0.5;
     const hh = String(Math.floor(h)).padStart(2, '0');
     const mm = h % 1 === 0 ? '00' : '30';
     return { value: String(h), label: `${hh}:${mm}` };
@@ -59,6 +69,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
   todayIso,
   projects,
   initialProjectId,
+  uiStyle = 'macos',
   onSave,
   onDelete,
   onClose,
@@ -155,18 +166,24 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
 
   return (
     <div
-      className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/28 dark:bg-black/62 p-4"
+      className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/28 dark:bg-black/62 p-2.5 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="modal-card w-full max-w-lg max-h-[88vh] flex flex-col bg-white dark:bg-[#18181A] border border-black/[0.08] dark:border-white/[0.1] text-neutral-900 dark:text-neutral-100 rounded-2xl shadow-[0_24px_60px_-14px_rgba(0,0,0,0.2)] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.75)] overflow-hidden"
+        className={`modal-card w-full max-w-lg max-h-[90dvh] flex flex-col text-neutral-900 dark:text-neutral-100 overflow-hidden ${getModalSurfaceClass(
+          uiStyle
+        )}`}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleFormKeyDown}
         role="dialog"
         aria-modal="true"
         aria-label={task ? '编辑任务' : '新增任务'}
       >
-        <div className="flex items-center justify-between px-5 py-4 border-b border-black/[0.06] dark:border-white/[0.07] shrink-0 select-none">
+        <div
+          className={`flex items-center justify-between px-5 py-4 border-b shrink-0 select-none ${getModalHeaderClass(
+            uiStyle
+          )}`}
+        >
           <div className="flex items-center gap-2.5">
             <h3 className="text-sm font-semibold tracking-tight">
               {task ? '编辑任务档案' : '新增任务'}
@@ -219,7 +236,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
             </div>
 
             {/* Status + Priority & Assignee */}
-            <div className="grid grid-cols-2 gap-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
                 <label className="block text-[11px] font-medium text-neutral-400 dark:text-neutral-500 mb-1.5 select-none">
                   当前状态
@@ -248,12 +265,29 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
                   优先级与负责人
                 </label>
                 <div className="space-y-2">
-                  <ArchivalSelect
-                    value={priority}
-                    options={PRIORITY_OPTIONS}
-                    onChange={setPriority}
-                    ariaLabel="任务优先级"
-                  />
+                  <div
+                    role="radiogroup"
+                    aria-label="任务优先级"
+                    className="grid grid-cols-3 gap-1 p-1 bg-black/[0.04] dark:bg-white/[0.06] rounded-xl select-none"
+                  >
+                    {PRIORITY_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={priority === opt.value}
+                        onClick={() => setPriority(opt.value)}
+                        className={`px-2 py-1 text-xs rounded-lg transition-all whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                          priority === opt.value
+                            ? 'bg-white dark:bg-[#2A2A2D] text-neutral-950 dark:text-white font-medium shadow-[0_1px_3px_rgba(0,0,0,0.08)]'
+                            : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200'
+                        }`}
+                      >
+                        <PriorityIcon priority={opt.value} size="xs" uiStyle={uiStyle} />
+                        <span>{opt.label}</span>
+                      </button>
+                    ))}
+                  </div>
                   <input
                     type="text"
                     value={assignee}
@@ -355,9 +389,11 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
                         className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
                       >
                         <span
-                          className={`w-3.5 h-3.5 shrink-0 border rounded-[4px] flex items-center justify-center transition-colors ${
+                          className={`w-3.5 h-3.5 shrink-0 border flex items-center justify-center transition-colors ${getCheckboxShapeClass(
+                            uiStyle
+                          )} ${
                             st.done
-                              ? 'bg-[#18181A] border-[#18181A] text-white dark:bg-[#F4F4F5] dark:border-[#F4F4F5] dark:text-[#111112]'
+                              ? getCheckboxCheckedClass(uiStyle)
                               : 'border-neutral-300 dark:border-neutral-600'
                           }`}
                         >
@@ -428,7 +464,11 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
           </div>
 
           {/* Sticky Footer */}
-          <div className="flex items-center justify-between px-5 py-3.5 border-t border-black/[0.06] dark:border-white/[0.07] bg-[#FAFAFB] dark:bg-[#141416] shrink-0 select-none">
+          <div
+            className={`flex items-center justify-between px-5 py-3.5 border-t shrink-0 select-none ${getModalFooterClass(
+              uiStyle
+            )}`}
+          >
             <div>
               {task && onDelete && (
                 !confirmDelete ? (
@@ -445,7 +485,9 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
                     <button
                       type="button"
                       onClick={() => onDelete(task.id)}
-                      className="px-3 py-1.5 text-xs font-medium bg-[#18181A] text-white dark:bg-[#F4F4F5] dark:text-[#111112] rounded-lg cursor-pointer"
+                      className={`px-3 py-1.5 text-xs font-medium cursor-pointer ${getPrimaryBtnClass(
+                        uiStyle
+                      )}`}
                     >
                       确认删除
                     </button>
@@ -470,7 +512,9 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
               </button>
               <button
                 type="submit"
-                className="px-4 py-1.5 text-xs font-medium bg-[#18181A] text-white dark:bg-[#F4F4F5] dark:text-[#111112] hover:bg-neutral-800 dark:hover:bg-white rounded-lg shadow-[0_1px_2px_rgba(0,0,0,0.12)] transition-colors cursor-pointer"
+                className={`px-4 py-1.5 text-xs font-medium transition-colors cursor-pointer ${getPrimaryBtnClass(
+                  uiStyle
+                )}`}
               >
                 {task ? '保存修改' : '添加至档案'}
               </button>

@@ -1,12 +1,33 @@
-import React, { useRef, useState } from 'react';
-import { Download, RotateCcw, Upload, X } from 'lucide-react';
-import { AppSettings, Project, ThemeMode } from '../types';
+import React, { useMemo, useRef, useState } from 'react';
+import { Check, Copy, Download, History, Link2, RotateCcw, Upload, X } from 'lucide-react';
+import { AppSettings, Project, ThemeMode, UiStyle } from '../types';
+import {
+  SafetySnapshot,
+  getLocalStorageMetrics,
+} from '../utils/cloudSync';
+import {
+  checkNanoFileHealth,
+  copyNanoFileProtocolMarkdown,
+  downloadNanoFileProtocolMarkdown,
+  getNanoFileBridgeConfig,
+  saveNanoFileBridgeConfig,
+} from '../utils/nanoFileBridge';
+import {
+  getModalHeaderClass,
+  getModalSurfaceClass,
+  getPrimaryBtnClass,
+} from '../utils/themeStyles';
+import { CloudAccountControl, CloudAccountProps } from './CloudAccountControl';
+import { PWAInstallControl } from './PWAInstallControl';
 
 interface SettingsModalProps {
   settings: AppSettings;
   projects: Project[];
+  cloudAccount: CloudAccountProps;
+  safetySnapshot: SafetySnapshot | null;
   onUpdateSettings: (next: AppSettings) => void;
-  onImportProjects: (imported: Project[]) => void;
+  onImportProjects: (imported: Project[], mode: 'merge' | 'replace') => void;
+  onRestoreSafetySnapshot: () => void;
   onResetDemoData: () => void;
   onClose: () => void;
 }
@@ -15,30 +36,96 @@ const SHORTCUTS: { keys: string; desc: string }[] = [
   { keys: '⌘K', desc: '全局搜索与命令面板' },
   { keys: '⌘Z / ⇧⌘Z', desc: '撤销 / 重做上一步' },
   { keys: 'N / ⇧N', desc: '新增任务 / 新建档案' },
-  { keys: 'D / W', desc: '切换日视图 / 周视图' },
-  { keys: 'T', desc: '日程平面回到今天' },
-  { keys: '[ / ]', desc: '切换前一天或上一周' },
-  { keys: '1 – 9', desc: '展开对应序号档案' },
-  { keys: 'ESC', desc: '关闭弹窗或收起档案' },
+  { keys: 'D / W / M', desc: '切换日 / 周 / 月视图' },
+  { keys: 'S / B', desc: '排期模式 / 待排任务池' },
+  { keys: 'T / [ / ]', desc: '回到今天 / 前后翻页' },
+  { keys: '↑ / ↓', desc: '切换选中任务焦点' },
+  { keys: 'Space / ↵', desc: '勾选完成 / 编辑选中任务' },
+  { keys: '⌫', desc: '删除选中任务（可撤销）' },
+  { keys: '1 – 9 / ESC', desc: '展开序号档案 / 收起关闭' },
+];
+
+const UI_STYLE_CARDS: { key: UiStyle; label: string; badge: string; desc: string }[] = [
+  {
+    key: 'macos',
+    label: 'macOS 原生石墨',
+    badge: '默认',
+    desc: '纯白净面 · 中性灰卡片',
+  },
+  {
+    key: 'instrument',
+    label: 'Helix 透明仪器',
+    badge: '特化',
+    desc: '光学玻璃 · 去框微刻度',
+  },
+  {
+    key: 'helix',
+    label: 'Helix 经典档案',
+    badge: '经典',
+    desc: '纸墨灰阶 · 朱砂红边框',
+  },
 ];
 
 const THEME_CARDS: { key: ThemeMode; label: string; desc: string }[] = [
-  { key: 'light', label: '纸白', desc: '明亮素纸' },
-  { key: 'dark', label: '碳墨', desc: '深炭专注' },
+  { key: 'light', label: '浅色', desc: '明亮素纸' },
+  { key: 'dark', label: '深色', desc: '深炭专注' },
   { key: 'system', label: '跟随系统', desc: '自动切换' },
 ];
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   projects,
+  cloudAccount,
+  safetySnapshot,
   onUpdateSettings,
   onImportProjects,
+  onRestoreSafetySnapshot,
   onResetDemoData,
   onClose,
 }) => {
   const [confirmReset, setConfirmReset] = useState(false);
+  const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
+  const [bridgeUrl, setBridgeUrl] = useState(() => getNanoFileBridgeConfig().baseUrl);
+  const [bridgeFeedback, setBridgeFeedback] = useState<string | null>(null);
+  const [bridgeTesting, setBridgeTesting] = useState(false);
+  const [protocolCopied, setProtocolCopied] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const activeUiStyle: UiStyle = settings.uiStyle ?? 'macos';
+  const storageMetrics = useMemo(() => getLocalStorageMetrics(), [projects]);
+
+  const handleTestNanoFileBridge = async () => {
+    const saved = saveNanoFileBridgeConfig({ baseUrl: bridgeUrl });
+    setBridgeUrl(saved.baseUrl);
+    setBridgeTesting(true);
+    setBridgeFeedback(null);
+    try {
+      const health = await checkNanoFileHealth(saved.baseUrl);
+      if (health.ok) {
+        setBridgeFeedback(
+          `已连接 ${health.app || '清匣'}${health.appVersion ? ` v${health.appVersion}` : ''}${
+            health.deviceName ? ` · ${health.deviceName}` : ''
+          }`
+        );
+      } else {
+        setBridgeFeedback('未检测到本地清匣服务（可先复制下方协议交给清匣实现）');
+      }
+    } finally {
+      setBridgeTesting(false);
+    }
+  };
+
+  const handleCopyProtocol = async () => {
+    const ok = await copyNanoFileProtocolMarkdown();
+    if (ok) {
+      setProtocolCopied(true);
+      setBridgeFeedback('已复制完整《Helix ↔ 清匣对接协议》，可直接粘贴发给清匣');
+      window.setTimeout(() => setProtocolCopied(false), 2200);
+    } else {
+      downloadNanoFileProtocolMarkdown();
+      setBridgeFeedback('已自动下载 NANOFILE_BRIDGE_PROTOCOL.md');
+    }
+  };
 
   const handleExportJson = () => {
     const payload = {
@@ -67,8 +154,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           setImportFeedback('文件格式不匹配 Helix 档案备份');
           return;
         }
-        onImportProjects(list);
-        setImportFeedback(`已导入 ${list.length} 份项目档案`);
+        onImportProjects(list, importMode);
+        setImportFeedback(
+          importMode === 'merge'
+            ? `已按智能合并导入 ${list.length} 份档案（原记录已留存快照）`
+            : `已完整覆盖导入 ${list.length} 份档案（原记录已留存快照）`
+        );
       } catch {
         setImportFeedback('无法解析 JSON 备份文件');
       }
@@ -79,17 +170,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div
-      className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/28 dark:bg-black/62 p-4"
+      className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/28 dark:bg-black/62 p-2.5 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="modal-card w-full max-w-lg max-h-[88vh] flex flex-col bg-[#FAFAFB] dark:bg-[#161618] border border-black/[0.08] dark:border-white/[0.1] text-neutral-900 dark:text-neutral-100 rounded-2xl shadow-[0_24px_60px_-14px_rgba(0,0,0,0.2)] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.75)] overflow-hidden select-none"
+        className={`modal-card w-full max-w-lg max-h-[90dvh] flex flex-col text-neutral-900 dark:text-neutral-100 overflow-hidden select-none ${getModalSurfaceClass(
+          activeUiStyle
+        )}`}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-label="Helix 工作台设置"
       >
-        <div className="flex items-center justify-between px-5 py-4 border-b border-black/[0.06] dark:border-white/[0.07] bg-white dark:bg-[#19191B] shrink-0">
+        <div
+          className={`flex items-center justify-between px-5 py-4 border-b shrink-0 ${getModalHeaderClass(
+            activeUiStyle
+          )}`}
+        >
           <div className="flex items-center gap-2.5">
             <h3 className="text-sm font-semibold tracking-tight">偏好设置</h3>
             <span className="font-mono text-[10px] px-1.5 py-0.5 bg-black/[0.04] dark:bg-white/[0.07] text-neutral-400 rounded-md">
@@ -106,11 +203,124 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
-          {/* Tactile Visual Theme Preview Selector */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
+          {/* UI Style Theme Switcher: macOS 轻盈 vs Helix 档案 */}
           <div>
             <div className="text-[11px] font-medium text-neutral-400 dark:text-neutral-500 mb-2.5 px-0.5">
-              单色纸墨外观
+              界面风格主题
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {UI_STYLE_CARDS.map((styleCard) => {
+                const isSelected = activeUiStyle === styleCard.key;
+                return (
+                  <button
+                    key={styleCard.key}
+                    type="button"
+                    onClick={() => onUpdateSettings({ ...settings, uiStyle: styleCard.key })}
+                    className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${
+                      isSelected
+                        ? 'bg-white dark:bg-[#242426] border-neutral-900 dark:border-neutral-200 shadow-[0_2px_10px_rgba(0,0,0,0.08)]'
+                        : 'bg-black/[0.025] dark:bg-white/[0.035] border-transparent hover:bg-black/[0.045] dark:hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    {/* Miniature dual-pane preview */}
+                    <div className="h-12 rounded-lg overflow-hidden border border-black/[0.07] dark:border-white/[0.08] mb-2 flex">
+                      {styleCard.key === 'macos' ? (
+                        <>
+                          <div className="w-[38%] bg-[#F6F6F7] dark:bg-[#1C1C1E] border-r border-neutral-200/80 dark:border-white/[0.07] p-1 flex flex-col gap-1">
+                            <div className="h-2.5 rounded bg-white dark:bg-[#262629] border border-neutral-200/80 dark:border-white/[0.08] flex items-center gap-0.5 px-1">
+                              <span className="w-1 h-1 rounded-full bg-[#C44536] dark:bg-[#DC685A]" />
+                              <span className="w-4 h-1 rounded-full bg-neutral-400/70 dark:bg-neutral-500" />
+                            </div>
+                            <div className="h-2 rounded bg-white dark:bg-[#232325]" />
+                            <div className="h-2 rounded bg-white/80 dark:bg-[#202022]" />
+                          </div>
+                          <div className="flex-1 bg-[#FFFFFF] dark:bg-[#161617] p-1 grid grid-cols-2 gap-1">
+                            <div className="rounded bg-white dark:bg-[#29292C] border border-neutral-300/90 dark:border-white/[0.14] p-1 flex flex-col justify-between">
+                              <span className="w-4 h-1 rounded-full bg-neutral-800/75 dark:bg-neutral-200/75" />
+                              <span className="w-full h-1 rounded-full bg-neutral-300 dark:bg-neutral-600" />
+                            </div>
+                            <div className="rounded bg-[#F4F4F5] dark:bg-[#212123] p-1 flex flex-col justify-between">
+                              <span className="w-1.5 h-1.5 rounded-full bg-[#C44536] dark:bg-[#DC685A]" />
+                              <span className="w-3/4 h-1 rounded-full bg-neutral-300 dark:bg-neutral-600" />
+                            </div>
+                          </div>
+                        </>
+                      ) : styleCard.key === 'instrument' ? (
+                        <>
+                          <div className="w-[38%] bg-[#F4F4F6] dark:bg-[#18181A] instrument-dot-grid border-r border-neutral-200/80 dark:border-white/[0.07] p-1 flex flex-col gap-1">
+                            <div className="h-2.5 rounded bg-white/95 dark:bg-white/[0.08] border border-black/[0.08] dark:border-white/[0.1] flex items-center gap-0.5 px-1">
+                              <span className="w-1 h-1 rounded-full bg-[#C44536] dark:bg-[#DC685A]" />
+                              <span className="w-4 h-1 rounded-full bg-neutral-500/70 dark:bg-neutral-400" />
+                            </div>
+                            <div className="h-2 rounded bg-white/75 dark:bg-white/[0.05] border border-black/[0.05]" />
+                            <div className="h-2 rounded bg-white/50 dark:bg-white/[0.03] border border-black/[0.04]" />
+                          </div>
+                          <div className="flex-1 bg-[#FFFFFF] dark:bg-[#151516] instrument-dot-grid p-1 grid grid-cols-2 gap-1">
+                            <div className="rounded bg-white/95 dark:bg-[#27272B] border border-neutral-300/90 dark:border-white/[0.16] p-1 flex flex-col justify-between shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
+                              <span className="w-4 h-1 rounded-full bg-neutral-800/80 dark:bg-neutral-200/80" />
+                              <span className="w-full h-1 rounded-full bg-neutral-300 dark:bg-neutral-600" />
+                            </div>
+                            <div className="border-y border-neutral-200/90 dark:border-white/[0.1] instrument-milestone-hatch p-1 flex flex-col justify-between">
+                              <span className="w-1.5 h-1.5 rotate-45 bg-[#C44536] dark:bg-[#DC685A]" />
+                              <span className="w-3/4 h-1 rounded-full bg-neutral-300 dark:bg-neutral-600" />
+                            </div>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="w-[38%] bg-[#F4F4F6] dark:bg-[#111113] border-r border-black/[0.08] dark:border-white/[0.08] p-1.5 flex flex-col gap-1">
+                            <div className="h-3 rounded bg-white dark:bg-[#1E1E22] border border-black/[0.12] dark:border-white/[0.12] flex items-center gap-1 px-1">
+                              <span className="w-2.5 h-1.5 rounded-[2px] bg-[#18181A] dark:bg-neutral-200" />
+                              <span className="w-5 h-1 rounded-full bg-neutral-400" />
+                            </div>
+                            <div className="h-2.5 rounded bg-[#EFEFF1] dark:bg-[#19191C] border border-black/[0.06]" />
+                            <div className="h-2.5 rounded bg-[#E7E7EA] dark:bg-[#151518] border border-black/[0.06]" />
+                          </div>
+                          <div className="flex-1 bg-[#F5F5F7] dark:bg-[#151518] p-1.5 grid grid-cols-3 gap-1">
+                            <div className="rounded bg-white dark:bg-[#1E1E22] border border-black/[0.12] border-t-2 border-t-[#D93829] p-1 flex flex-col justify-between">
+                              <span className="w-3 h-1 rounded-full bg-[#D93829]" />
+                              <span className="w-full h-1 rounded-full bg-neutral-400" />
+                            </div>
+                            <div className="rounded bg-[#FDF7F6] dark:bg-[#24191A] border border-[#D93829]/30 border-l-2 border-l-[#D93829] p-1 flex flex-col justify-between">
+                              <span className="w-3 h-1 rounded-full bg-[#D93829]/70" />
+                              <span className="w-4/5 h-1 rounded-full bg-neutral-400" />
+                            </div>
+                            <div className="rounded bg-[#EAEAEF] dark:bg-[#222227] border border-black/[0.1] p-1 flex flex-col justify-between">
+                              <span className="w-1.5 h-1.5 rotate-45 bg-[#D93829]" />
+                              <span className="w-3/4 h-1 rounded-full bg-neutral-500" />
+                            </div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11.5px] font-semibold text-neutral-900 dark:text-neutral-100 truncate">
+                        {styleCard.label}
+                      </span>
+                      <span
+                        className={`text-[9.5px] px-1 py-0.5 rounded font-medium shrink-0 ${
+                          isSelected
+                            ? 'bg-[#1C1C1E] text-white dark:bg-[#F2F2F4] dark:text-[#161617]'
+                            : 'bg-black/[0.045] dark:bg-white/[0.07] text-neutral-400 dark:text-neutral-500'
+                        }`}
+                      >
+                        {isSelected ? '当前' : styleCard.badge}
+                      </span>
+                    </div>
+                    <div className="text-[10.5px] text-neutral-400 dark:text-neutral-500 mt-0.5 truncate">
+                      {styleCard.desc}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Tactile Light/Dark Mode Selector */}
+          <div>
+            <div className="text-[11px] font-medium text-neutral-400 dark:text-neutral-500 mb-2.5 px-0.5">
+              明暗模式
             </div>
             <div className="grid grid-cols-3 gap-2.5">
               {THEME_CARDS.map((card) => {
@@ -122,12 +332,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onClick={() => onUpdateSettings({ ...settings, theme: card.key })}
                     className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                       isSelected
-                        ? 'bg-white dark:bg-[#202023] border-neutral-900 dark:border-neutral-200 shadow-[0_2px_10px_rgba(0,0,0,0.06)]'
+                        ? 'bg-white dark:bg-[#242426] border-neutral-900 dark:border-neutral-200 shadow-[0_2px_10px_rgba(0,0,0,0.07)]'
                         : 'bg-black/[0.025] dark:bg-white/[0.035] border-transparent hover:bg-black/[0.045] dark:hover:bg-white/[0.06]'
                     }`}
                   >
                     {/* Miniature archival sheet preview */}
-                    <div className="h-11 rounded-lg overflow-hidden border border-black/[0.08] dark:border-white/[0.08] mb-2 flex">
+                    <div className="h-10 rounded-lg overflow-hidden border border-black/[0.08] dark:border-white/[0.08] mb-2 flex">
                       {card.key === 'light' && (
                         <div className="flex-1 bg-[#FFFFFF] p-2 flex flex-col justify-between">
                           <div className="flex items-center gap-1">
@@ -248,23 +458,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   >
                     周视图
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateSettings({ ...settings, defaultScheduleView: 'month' })}
+                    className={`px-3 py-1 text-xs rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                      settings.defaultScheduleView === 'month'
+                        ? 'bg-white dark:bg-[#2A2A2D] text-neutral-950 dark:text-white font-medium shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                        : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200'
+                    }`}
+                  >
+                    月视图
+                  </button>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Data & Backup Group */}
+          {/* Cloud Sync, Install & Backup Group */}
           <div>
             <div className="text-[11px] font-medium text-neutral-400 dark:text-neutral-500 mb-2 px-0.5">
-              本地档案数据
+              云端同步与数据安全
             </div>
             <div className="rounded-xl bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.07] divide-y divide-black/[0.05] dark:divide-white/[0.06]">
-              <div className="px-4 py-3">
-                <div className="flex items-center justify-between gap-4">
+              <CloudAccountControl {...cloudAccount} uiStyle={activeUiStyle} variant="settings" />
+              <PWAInstallControl uiStyle={activeUiStyle} variant="settings" />
+              <div className="px-4 py-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <div className="text-xs font-medium">档案备份与恢复</div>
+                    <div className="text-xs font-medium">档案备份与智能合并</div>
                     <div className="text-[11px] text-neutral-400 dark:text-neutral-500 mt-0.5">
-                      导出或导入完整 JSON 档案卷宗
+                      本机缓存已用{' '}
+                      <span className="font-mono">{storageMetrics.usedKB} KB</span>
+                      {storageMetrics.isNearLimit && (
+                        <span className="ml-1.5 text-[#C44536] dark:text-[#DC685A]">
+                          （接近上限，建议开启云同步或归档清理）
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -293,8 +522,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                   </div>
                 </div>
+
+                {/* Import Mode Selector */}
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-neutral-400 dark:text-neutral-500">导入策略</span>
+                  <div className="inline-flex p-0.5 bg-black/[0.045] dark:bg-white/[0.07] rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => setImportMode('merge')}
+                      className={`px-2.5 py-0.5 text-[11px] rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                        importMode === 'merge'
+                          ? 'bg-white dark:bg-[#2A2A2D] text-neutral-950 dark:text-white font-medium shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                          : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200'
+                      }`}
+                    >
+                      智能合并
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setImportMode('replace')}
+                      className={`px-2.5 py-0.5 text-[11px] rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                        importMode === 'replace'
+                          ? 'bg-white dark:bg-[#2A2A2D] text-neutral-950 dark:text-white font-medium shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                          : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200'
+                      }`}
+                    >
+                      完整覆盖
+                    </button>
+                  </div>
+                </div>
+
+                {safetySnapshot && (
+                  <div className="pt-2 border-t border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between gap-3">
+                    <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                      安全快照：{safetySnapshot.reason}（{safetySnapshot.projects.length} 份）
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onRestoreSafetySnapshot();
+                        setImportFeedback('已回滚至上次保护快照');
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-neutral-700 dark:text-neutral-200 bg-black/[0.045] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.13] rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <History strokeWidth={1.7} className="w-3 h-3" />
+                      回滚快照
+                    </button>
+                  </div>
+                )}
+
                 {importFeedback && (
-                  <div className="mt-2 font-mono text-[11px] text-neutral-600 dark:text-neutral-300">
+                  <div className="font-mono text-[11px] text-neutral-600 dark:text-neutral-300">
                     {importFeedback}
                   </div>
                 )}
@@ -304,7 +582,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div>
                   <div className="text-xs font-medium">恢复初始示例档案</div>
                   <div className="text-[11px] text-neutral-400 dark:text-neutral-500 mt-0.5">
-                    按当前日期重新生成 5 份示例项目
+                    按当前日期重新生成 20 份示例项目（自动留存当前快照）
                   </div>
                 </div>
                 {!confirmReset ? (
@@ -325,7 +603,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         setConfirmReset(false);
                         onClose();
                       }}
-                      className="px-3 py-1.5 text-xs font-medium bg-[#18181A] text-white dark:bg-[#F4F4F5] dark:text-[#111112] rounded-lg cursor-pointer whitespace-nowrap"
+                      className={`px-3 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap ${getPrimaryBtnClass(
+                        activeUiStyle
+                      )}`}
                     >
                       确认恢复
                     </button>
@@ -342,12 +622,85 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
+          {/* NanoFile (清匣) Companion Bridge */}
+          <div>
+            <div className="text-[11px] font-medium text-neutral-400 dark:text-neutral-500 mb-2 px-0.5">
+              清匣（NanoFile）文件与局域网协同
+            </div>
+            <div className="rounded-xl bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.07] px-4 py-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-medium inline-flex items-center gap-1.5">
+                    <Link2 strokeWidth={1.7} className="w-3.5 h-3.5 text-neutral-500" />
+                    本地桥接地址
+                  </div>
+                  <div className="text-[11px] text-neutral-400 dark:text-neutral-500 mt-0.5">
+                    仅连接本机清匣服务，用于总图文件雷达定位与新版底图拉取
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyProtocol()}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] bg-black/[0.045] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.13] rounded-lg cursor-pointer transition-colors whitespace-nowrap"
+                  >
+                    {protocolCopied ? (
+                      <Check strokeWidth={1.8} className="w-3 h-3" />
+                    ) : (
+                      <Copy strokeWidth={1.7} className="w-3 h-3" />
+                    )}
+                    {protocolCopied ? '已复制协议' : '复制协议'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      downloadNanoFileProtocolMarkdown();
+                      setBridgeFeedback('已下载 NANOFILE_BRIDGE_PROTOCOL.md');
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] bg-black/[0.045] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.13] rounded-lg cursor-pointer transition-colors whitespace-nowrap"
+                  >
+                    <Download strokeWidth={1.7} className="w-3 h-3" />
+                    下载 .md
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={bridgeUrl}
+                  onChange={(e) => setBridgeUrl(e.target.value)}
+                  onBlur={() => {
+                    const saved = saveNanoFileBridgeConfig({ baseUrl: bridgeUrl });
+                    setBridgeUrl(saved.baseUrl);
+                  }}
+                  placeholder="http://127.0.0.1:47821"
+                  className="flex-1 min-w-0 px-2.5 py-1.5 font-mono text-[11.5px] bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.08] dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-neutral-500"
+                />
+                <button
+                  type="button"
+                  disabled={bridgeTesting}
+                  onClick={() => void handleTestNanoFileBridge()}
+                  className="px-2.5 py-1.5 text-xs bg-black/[0.05] dark:bg-white/[0.08] hover:bg-black/[0.09] dark:hover:bg-white/[0.14] rounded-lg cursor-pointer transition-colors whitespace-nowrap disabled:opacity-50"
+                >
+                  {bridgeTesting ? '探测中…' : '测试连接'}
+                </button>
+              </div>
+
+              {bridgeFeedback && (
+                <div className="font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
+                  {bridgeFeedback}
+                </div>
+              )}
+            </div>
+          </div>
+
           {/* Desktop Shortcuts */}
           <div>
             <div className="text-[11px] font-medium text-neutral-400 dark:text-neutral-500 mb-2 px-0.5">
               桌面快捷键
             </div>
-            <div className="rounded-xl bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.07] p-3.5 grid grid-cols-2 gap-x-5 gap-y-2">
+            <div className="rounded-xl bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.07] p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-2">
               {SHORTCUTS.map((s) => (
                 <div key={s.keys} className="flex items-center justify-between gap-2 text-[11px]">
                   <span className="text-neutral-600 dark:text-neutral-400 truncate">{s.desc}</span>

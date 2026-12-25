@@ -1,0 +1,207 @@
+{
+  "entities": {
+    "ProjectRecord": {
+      "title": "ProjectRecord",
+      "description": "A single Helix project archive folio owned by one authenticated user, containing bounded milestones and task records.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique project identifier matching the Firestore document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owning user (immutable)."
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "description": "Short archival index code such as 01 or 02."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Project title."
+        },
+        "currentStage": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "Current phase label."
+        },
+        "nextMilestone": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160,
+          "description": "Upcoming milestone summary."
+        },
+        "nextMilestoneDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$",
+          "description": "ISO date YYYY-MM-DD or empty string."
+        },
+        "milestones": {
+          "type": "array",
+          "description": "Bounded list of up to 40 milestone objects."
+        },
+        "keyBlocker": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "description": "Primary blocker note (empty string when none)."
+        },
+        "owner": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80,
+          "description": "Display name of the project owner or lead."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 2000,
+          "description": "Archival project summary."
+        },
+        "swatchShade": {
+          "type": "number",
+          "enum": [0, 1, 2, 3, 4],
+          "description": "Monochrome tonal gradation index 0-4."
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "Whether the project is in the archived drawer."
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Deterministic queue ordering index."
+        },
+        "tasks": {
+          "type": "array",
+          "description": "Bounded list of up to 150 task objects belonging to this project."
+        },
+        "blueprints": {
+          "type": "array",
+          "description": "Bounded list of up to 20 blueprint sheet metadata records (binary assets stay in local IndexedDB)."
+        },
+        "blueprintAnnotations": {
+          "type": "array",
+          "description": "Bounded list of up to 150 spatial pin, zone, and camera annotations anchored to blueprints."
+        },
+        "fileRefs": {
+          "type": "array",
+          "description": "Bounded list of up to 40 lightweight file reference descriptors for NanoFile interop and change radar."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated creation timestamp (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated last modification timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "code",
+        "name",
+        "currentStage",
+        "nextMilestone",
+        "nextMilestoneDate",
+        "milestones",
+        "keyBlocker",
+        "owner",
+        "summary",
+        "swatchShade",
+        "archived",
+        "sortOrder",
+        "tasks",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Per-user workspace appearance and layout preferences stored under /users/{userId}/preferences/workspace.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owning user (immutable)."
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark", "system"],
+          "description": "Light, dark, or system appearance mode."
+        },
+        "uiStyle": {
+          "type": "string",
+          "enum": ["macos", "instrument", "helix"],
+          "description": "Visual theme preset."
+        },
+        "defaultScheduleView": {
+          "type": "string",
+          "enum": ["day", "week", "month"],
+          "description": "Default schedule plane granularity."
+        },
+        "compactIndex": {
+          "type": "boolean",
+          "description": "Compact single-line folio index density."
+        },
+        "schedulingMode": {
+          "type": "boolean",
+          "description": "Pin expanded projects to top scheduling zone."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated creation timestamp (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated last modification timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "theme",
+        "uiStyle",
+        "defaultScheduleView",
+        "compactIndex",
+        "schedulingMode",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/projects/{projectId}": {
+      "schema": {
+        "$ref": "#/entities/ProjectRecord"
+      },
+      "description": "Private per-user project archives. Each project is stored as an independent document for conflict-free incremental sync."
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": {
+        "$ref": "#/entities/UserPreferences"
+      },
+      "description": "Private per-user workspace preferences (document ID restricted to 'workspace')."
+    }
+  }
+}

@@ -1,21 +1,33 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CornerDownLeft, Search, X } from 'lucide-react';
-import { Project, ScheduleViewMode, Task, ThemeMode } from '../types';
+import { Project, ScheduleViewMode, Task, ThemeMode, UiStyle } from '../types';
 import { formatHourSlot, formatShortDate } from '../utils/date';
+import {
+  getModalFooterClass,
+  getModalHeaderClass,
+  getModalSurfaceClass,
+} from '../utils/themeStyles';
 
 interface CommandPaletteModalProps {
   projects: Project[];
   viewMode: ScheduleViewMode;
   theme: ThemeMode;
+  uiStyle: UiStyle;
   compactIndex: boolean;
+  schedulingMode: boolean;
+  backlogTrayOpen: boolean;
   canUndo: boolean;
   onSelectProject: (projectId: string) => void;
   onSelectTask: (projectId: string, task: Task) => void;
   onNewProject: () => void;
   onNewTask: () => void;
   onSwitchViewMode: (mode: ScheduleViewMode) => void;
+  onToggleSchedulingMode: () => void;
+  onToggleBacklogTray: () => void;
+  onOpenDailyReport: () => void;
   onJumpToday: () => void;
   onCycleTheme: () => void;
+  onToggleUiStyle: () => void;
   onToggleCompact: () => void;
   onUndo: () => void;
   onOpenSettings: () => void;
@@ -37,15 +49,22 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   projects,
   viewMode,
   theme,
+  uiStyle,
   compactIndex,
+  schedulingMode,
+  backlogTrayOpen,
   canUndo,
   onSelectProject,
   onSelectTask,
   onNewProject,
   onNewTask,
   onSwitchViewMode,
+  onToggleSchedulingMode,
+  onToggleBacklogTray,
+  onOpenDailyReport,
   onJumpToday,
   onCycleTheme,
+  onToggleUiStyle,
   onToggleCompact,
   onUndo,
   onOpenSettings,
@@ -135,17 +154,93 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
           onNewProject();
         },
       },
+      ...(viewMode !== 'day'
+        ? [
+            {
+              id: 'cmd-view-day',
+              section: '快捷指令' as const,
+              prefix: '⇄',
+              title: '切换为日视图时间轴',
+              meta: '右侧日程平面视图',
+              shortcut: 'D',
+              keywords: '日视图 日程 day schedule',
+              run: () => {
+                onSwitchViewMode('day');
+                onClose();
+              },
+            },
+          ]
+        : []),
+      ...(viewMode !== 'week'
+        ? [
+            {
+              id: 'cmd-view-week',
+              section: '快捷指令' as const,
+              prefix: '⇄',
+              title: '切换为周视图矩阵',
+              meta: '右侧日程平面视图',
+              shortcut: 'W',
+              keywords: '周视图 日程 week schedule',
+              run: () => {
+                onSwitchViewMode('week');
+                onClose();
+              },
+            },
+          ]
+        : []),
+      ...(viewMode !== 'month'
+        ? [
+            {
+              id: 'cmd-view-month',
+              section: '快捷指令' as const,
+              prefix: '⇄',
+              title: '切换为月视图日历',
+              meta: '右侧日程平面视图',
+              shortcut: 'M',
+              keywords: '月视图 日历 month calendar schedule',
+              run: () => {
+                onSwitchViewMode('month');
+                onClose();
+              },
+            },
+          ]
+        : []),
       {
-        id: 'cmd-toggle-view',
+        id: 'cmd-scheduling-mode',
         section: '快捷指令',
-        prefix: '⇄',
-        title: viewMode === 'week' ? '切换为日视图时间轴' : '切换为周视图矩阵',
-        meta: '右侧日程平面视图',
-        shortcut: viewMode === 'week' ? 'D' : 'W',
-        keywords: '日视图 周视图 日程 day week schedule',
+        prefix: '⊞',
+        title: schedulingMode ? '退出排期模式（恢复完整档案视图）' : '进入排期模式（收起基础信息并完整展示任务）',
+        meta: '将已展开项目置顶并聚焦任务排期',
+        shortcut: 'S',
+        keywords: '排期 模式 置顶 任务 scheduling mode pin',
         run: () => {
-          onSwitchViewMode(viewMode === 'week' ? 'day' : 'week');
+          onToggleSchedulingMode();
           onClose();
+        },
+      },
+      {
+        id: 'cmd-backlog-tray',
+        section: '快捷指令',
+        prefix: '▤',
+        title: backlogTrayOpen ? '收起全局待排任务池' : '展开全局待排任务池',
+        meta: '跨项目集中查看未排期任务并拖拽排期',
+        shortcut: 'B',
+        keywords: '待排 未排期 任务池 backlog tray unscheduled',
+        run: () => {
+          onToggleBacklogTray();
+          onClose();
+        },
+      },
+      {
+        id: 'cmd-daily-report',
+        section: '快捷指令',
+        prefix: '✎',
+        title: '导出今日工作日报 / 周报 (Markdown)',
+        meta: '一键汇总已完成、进行中、卡点与近期里程碑',
+        keywords: '日报 周报 导出 汇总 markdown daily weekly report summary',
+        run: () => {
+          onClose();
+          onOpenDailyReport();
         },
       },
       {
@@ -162,11 +257,34 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         },
       },
       {
+        id: 'cmd-ui-style',
+        section: '快捷指令',
+        prefix: '◈',
+        title:
+          uiStyle === 'macos'
+            ? '切换为 Helix 透明仪器风格（光学玻璃 + 去框日程）'
+            : uiStyle === 'instrument'
+            ? '切换为 Helix 经典档案风格（纸墨灰阶 + 朱砂红）'
+            : '切换为 macOS 原生石墨风格（纯白灰阶 + 轻卡片）',
+        meta: `当前界面风格：${
+          uiStyle === 'macos'
+            ? 'macOS 原生石墨'
+            : uiStyle === 'instrument'
+            ? 'Helix 透明仪器'
+            : 'Helix 经典档案'
+        }`,
+        keywords: '风格 主题 macos helix 透明仪器 仪器 玻璃 原生石墨 石墨 档案 style theme',
+        run: () => {
+          onToggleUiStyle();
+          onClose();
+        },
+      },
+      {
         id: 'cmd-theme',
         section: '快捷指令',
         prefix: '◐',
-        title: `切换单色外观（当前：${themeLabel}）`,
-        meta: '纸白 / 碳墨 / 跟随系统',
+        title: `切换明暗模式（当前：${themeLabel}）`,
+        meta: '浅色 / 深色 / 跟随系统',
         keywords: '主题 暗色 亮色 碳墨 纸白 theme dark light',
         run: () => {
           onCycleTheme();
@@ -222,15 +340,22 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     projects,
     viewMode,
     theme,
+    uiStyle,
     compactIndex,
+    schedulingMode,
+    backlogTrayOpen,
     canUndo,
     onSelectProject,
     onSelectTask,
     onNewProject,
     onNewTask,
     onSwitchViewMode,
+    onToggleSchedulingMode,
+    onToggleBacklogTray,
+    onOpenDailyReport,
     onJumpToday,
     onCycleTheme,
+    onToggleUiStyle,
     onToggleCompact,
     onUndo,
     onOpenSettings,
@@ -296,7 +421,9 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="modal-card w-full max-w-xl bg-white dark:bg-[#19191B] border border-black/[0.08] dark:border-white/[0.1] text-neutral-900 dark:text-neutral-100 rounded-2xl shadow-[0_24px_60px_-14px_rgba(0,0,0,0.2)] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.75)] overflow-hidden flex flex-col max-h-[68vh]"
+        className={`modal-card w-full max-w-xl text-neutral-900 dark:text-neutral-100 overflow-hidden flex flex-col max-h-[68vh] ${getModalSurfaceClass(
+          uiStyle
+        )}`}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
         role="dialog"
@@ -304,7 +431,11 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         aria-label="全局搜索与命令面板"
       >
         {/* Search Input Bar */}
-        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-black/[0.06] dark:border-white/[0.07]">
+        <div
+          className={`flex items-center gap-3 px-4 py-3.5 border-b ${getModalHeaderClass(
+            uiStyle
+          )}`}
+        >
           <Search strokeWidth={1.7} className="w-4 h-4 text-neutral-400 shrink-0" />
           <input
             ref={inputRef}
@@ -402,7 +533,11 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         </div>
 
         {/* Footer Hints */}
-        <div className="px-4 py-2.5 border-t border-black/[0.06] dark:border-white/[0.07] bg-black/[0.015] dark:bg-white/[0.02] flex items-center justify-between text-[11px] text-neutral-400 dark:text-neutral-500 select-none">
+        <div
+          className={`px-4 py-2.5 border-t flex items-center justify-between text-[11px] text-neutral-400 dark:text-neutral-500 select-none ${getModalFooterClass(
+            uiStyle
+          )}`}
+        >
           <span className="font-mono">↑↓ 选择 · ↵ 执行 · ESC 关闭</span>
           <span className="font-mono">
             {projects.filter((p) => !p.archived).length} 份活跃档案

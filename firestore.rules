@@ -1,0 +1,276 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Phase 3: Hardened Global Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Validation Blueprint: ProjectRecord (strictly mirrors firebase-blueprint.json)
+    function isValidProjectRecord(data, projectId) {
+      return data.keys().hasAll([
+        'id',
+        'ownerId',
+        'code',
+        'name',
+        'currentStage',
+        'nextMilestone',
+        'nextMilestoneDate',
+        'milestones',
+        'keyBlocker',
+        'owner',
+        'summary',
+        'swatchShade',
+        'archived',
+        'sortOrder',
+        'tasks',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id',
+        'ownerId',
+        'code',
+        'name',
+        'currentStage',
+        'nextMilestone',
+        'nextMilestoneDate',
+        'milestones',
+        'keyBlocker',
+        'owner',
+        'summary',
+        'swatchShade',
+        'archived',
+        'sortOrder',
+        'tasks',
+        'blueprints',
+        'blueprintAnnotations',
+        'fileRefs',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.id is string
+      && data.id == projectId
+      && isValidId(data.id)
+      && data.ownerId is string
+      && data.ownerId == request.auth.uid
+      && isValidId(data.ownerId)
+      && data.code is string
+      && data.code.size() >= 1
+      && data.code.size() <= 16
+      && data.name is string
+      && data.name.size() >= 1
+      && data.name.size() <= 160
+      && data.currentStage is string
+      && data.currentStage.size() <= 120
+      && data.nextMilestone is string
+      && data.nextMilestone.size() <= 160
+      && data.nextMilestoneDate is string
+      && data.nextMilestoneDate.size() <= 10
+      && data.nextMilestoneDate.matches('^(\\d{4}-\\d{2}-\\d{2})?$')
+      && data.milestones is list
+      && data.milestones.size() <= 40
+      && (data.milestones.size() == 0 || data.milestones[0] is map)
+      && data.keyBlocker is string
+      && data.keyBlocker.size() <= 500
+      && data.owner is string
+      && data.owner.size() <= 80
+      && data.summary is string
+      && data.summary.size() <= 2000
+      && data.swatchShade is int
+      && data.swatchShade >= 0
+      && data.swatchShade <= 4
+      && data.archived is bool
+      && data.sortOrder is number
+      && data.sortOrder >= 0
+      && data.sortOrder <= 100000
+      && data.tasks is list
+      && data.tasks.size() <= 150
+      && (data.tasks.size() == 0 || data.tasks[0] is map)
+      && (!('blueprints' in data) || (
+        data.blueprints is list
+        && data.blueprints.size() <= 20
+        && (data.blueprints.size() == 0 || data.blueprints[0] is map)
+      ))
+      && (!('blueprintAnnotations' in data) || (
+        data.blueprintAnnotations is list
+        && data.blueprintAnnotations.size() <= 150
+        && (data.blueprintAnnotations.size() == 0 || data.blueprintAnnotations[0] is map)
+      ))
+      && (!('fileRefs' in data) || (
+        data.fileRefs is list
+        && data.fileRefs.size() <= 40
+        && (data.fileRefs.size() == 0 || data.fileRefs[0] is map)
+      ))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: UserPreferences (strictly mirrors firebase-blueprint.json)
+    function isValidUserPreferences(data) {
+      return data.keys().hasAll([
+        'ownerId',
+        'theme',
+        'uiStyle',
+        'defaultScheduleView',
+        'compactIndex',
+        'schedulingMode',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId',
+        'theme',
+        'uiStyle',
+        'defaultScheduleView',
+        'compactIndex',
+        'schedulingMode',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.ownerId is string
+      && data.ownerId == request.auth.uid
+      && isValidId(data.ownerId)
+      && data.theme is string
+      && data.theme.size() <= 16
+      && data.theme in ['light', 'dark', 'system']
+      && data.uiStyle is string
+      && data.uiStyle.size() <= 16
+      && data.uiStyle in ['macos', 'instrument', 'helix']
+      && data.defaultScheduleView is string
+      && data.defaultScheduleView.size() <= 16
+      && data.defaultScheduleView in ['day', 'week', 'month']
+      && data.compactIndex is bool
+      && data.schedulingMode is bool
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Collection 1: Private Per-User Project Archives
+    match /users/{userId}/projects/{projectId} {
+      allow get: if isOwner(userId)
+        && isValidId(projectId)
+        && (resource == null || existing().ownerId == request.auth.uid);
+
+      allow list: if isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isOwner(userId)
+        && isValidId(projectId)
+        && isValidProjectRecord(incoming(), projectId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isOwner(userId)
+        && isValidId(projectId)
+        && isValidProjectRecord(incoming(), projectId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Archive or restore project
+          incoming().diff(existing()).affectedKeys().hasOnly(['archived', 'sortOrder', 'updatedAt'])
+          ||
+          // Action 2: Reorder project in queue
+          incoming().diff(existing()).affectedKeys().hasOnly(['sortOrder', 'code', 'updatedAt'])
+          ||
+          // Action 3: Edit project metadata, milestones, tasks, blueprints, or file refs
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'code',
+            'name',
+            'currentStage',
+            'nextMilestone',
+            'nextMilestoneDate',
+            'milestones',
+            'keyBlocker',
+            'owner',
+            'summary',
+            'swatchShade',
+            'archived',
+            'sortOrder',
+            'tasks',
+            'blueprints',
+            'blueprintAnnotations',
+            'fileRefs',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser()
+        && isOwner(userId)
+        && isValidId(projectId)
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // Collection 2: Private Per-User Workspace Preferences (single doc: 'workspace')
+    match /users/{userId}/preferences/{prefId} {
+      allow get: if isOwner(userId)
+        && prefId == 'workspace'
+        && (resource == null || existing().ownerId == request.auth.uid);
+
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isOwner(userId)
+        && prefId == 'workspace'
+        && isValidUserPreferences(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isOwner(userId)
+        && prefId == 'workspace'
+        && isValidUserPreferences(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update workspace preferences
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'theme',
+            'uiStyle',
+            'defaultScheduleView',
+            'compactIndex',
+            'schedulingMode',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser()
+        && isOwner(userId)
+        && prefId == 'workspace'
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#1C1C1E" />
+  <rect x="18" y="18" width="476" height="476" rx="96" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="2" />
+  <!-- Left & Right Archival Pillars of H -->
+  <rect x="148" y="132" width="44" height="248" rx="10" fill="#F4F4F6" />
+  <rect x="320" y="132" width="44" height="248" rx="10" fill="#F4F4F6" />
+  <!-- Precision Horizontal Calibration Bar -->
+  <rect x="182" y="236" width="148" height="36" rx="6" fill="#F4F4F6" />
+  <!-- Subtle Horological Tick Marks -->
+  <rect x="226" y="156" width="60" height="8" rx="4" fill="#FFFFFF" fill-opacity="0.22" />
+  <rect x="240" y="180" width="32" height="8" rx="4" fill="#FFFFFF" fill-opacity="0.14" />
+  <rect x="226" y="348" width="60" height="8" rx="4" fill="#FFFFFF" fill-opacity="0.22" />
+  <rect x="240" y="324" width="32" height="8" rx="4" fill="#FFFFFF" fill-opacity="0.14" />
+  <!-- Signature Vermilion Focal Index Dot -->
+  <circle cx="342" cy="154" r="14" fill="#DC685A" />
+</svg>

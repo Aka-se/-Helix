@@ -14,12 +14,63 @@ export interface Task {
   status: TaskStatus;
   priority: TaskPriority;
   scheduledDate: string; // YYYY-MM-DD or ''
-  startHour?: number; // 8..19.5 (e.g., 9.5 = 09:30)
+  startHour?: number; // 6..23.5 (e.g., 9.5 = 09:30)
   durationHours?: number; // 0.5..8
   assignee: string;
   blockerNote?: string;
   notes?: string;
   subtasks?: Subtask[];
+}
+
+export interface ProjectMilestone {
+  id: string;
+  title: string;
+  date: string; // YYYY-MM-DD
+  done?: boolean;
+}
+
+export type BlueprintCategory = 'revision' | 'modeling' | 'rendering' | 'general';
+
+export type BlueprintMarkerKind = 'pin' | 'zone' | 'camera';
+
+export type BlueprintFileRole = 'drawing' | 'model' | 'render' | 'other';
+
+export interface BlueprintFileRef {
+  id: string;
+  name: string;
+  role: BlueprintFileRole;
+  version?: string;
+  changed?: boolean;
+  note?: string;
+}
+
+export interface BlueprintSheet {
+  id: string;
+  name: string;
+  assetId: string;
+  mimeType: string;
+  fileName: string;
+  pageCount: number;
+  revision: number;
+  updatedAt: string; // YYYY-MM-DD
+}
+
+export interface BlueprintAnnotation {
+  id: string;
+  sheetId: string;
+  pageIndex: number; // 1-based page number
+  kind: BlueprintMarkerKind;
+  category: BlueprintCategory;
+  label: string;
+  taskId?: string;
+  x: number; // 0..100 (% of width)
+  y: number; // 0..100 (% of height)
+  width?: number; // 0..100 (% for zone)
+  height?: number; // 0..100 (% for zone)
+  angle?: number; // 0..360 deg (for camera view direction)
+  fov?: number; // 30..120 deg (for camera cone spread)
+  note?: string;
+  fileRefs?: string[]; // linked BlueprintFileRef IDs
 }
 
 export interface Project {
@@ -29,24 +80,35 @@ export interface Project {
   currentStage: string; // 当前阶段
   nextMilestone: string; // 下一节点
   nextMilestoneDate: string; // YYYY-MM-DD
+  milestones?: ProjectMilestone[]; // 多阶段里程碑节点
   keyBlocker: string; // 重要卡点 (empty string if none)
   owner: string;
   summary: string;
   swatchShade: 0 | 1 | 2 | 3 | 4; // Monochrome tonal paper gradation
   archived?: boolean;
   tasks: Task[];
+  blueprints?: BlueprintSheet[];
+  blueprintAnnotations?: BlueprintAnnotation[];
+  fileRefs?: BlueprintFileRef[];
 }
 
-export type ScheduleViewMode = 'day' | 'week';
+export type RightPlaneMode = 'schedule' | 'blueprint';
+
+export type ScheduleViewMode = 'day' | 'week' | 'month';
 
 export type ScheduleScopeFilter = 'all' | 'active_project' | 'blocked_only' | 'milestones';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 
+export type UiStyle = 'macos' | 'instrument' | 'helix';
+
 export interface AppSettings {
   theme: ThemeMode;
+  uiStyle?: UiStyle;
   defaultScheduleView: ScheduleViewMode;
   compactIndex: boolean;
+  schedulingMode?: boolean;
+  pinExpandedToTop?: boolean;
 }
 
 export interface ToastNotice {

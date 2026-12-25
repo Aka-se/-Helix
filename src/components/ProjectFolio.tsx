@@ -1,20 +1,31 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
   ArrowLeft,
   ArrowRight,
   Check,
+  ChevronUp,
   Columns3,
+  Compass,
   GripVertical,
   List,
+  Pencil,
   Plus,
   SlidersHorizontal,
   Trash2,
+  X,
 } from 'lucide-react';
-import { Project, Task, TaskStatus } from '../types';
-import { formatHourSlot, formatShortDate } from '../utils/date';
+import { Project, ProjectMilestone, Task, TaskStatus, UiStyle } from '../types';
+import { formatHourSlot, formatShortDate, getRelativeDaysInfo } from '../utils/date';
+import { applyProjectMilestones, getProjectMilestones } from '../utils/milestones';
+import {
+  getCheckboxCheckedClass,
+  getCheckboxShapeClass,
+  getPrimaryBtnClass,
+} from '../utils/themeStyles';
 import { ArchivalDatePicker, ArchivalSelect, SelectOption } from './ArchivalControls';
+import { PriorityIcon } from './PriorityIcon';
 
 export type FolioVisualState = 'overview' | 'expanded' | 'sibling';
 
@@ -25,10 +36,19 @@ interface ProjectFolioProps {
   isLast?: boolean;
   isHovered?: boolean;
   isFocused?: boolean;
+  isMultipleExpanded?: boolean;
+  schedulingMode?: boolean;
+  uiStyle?: UiStyle;
+  dropPosition?: 'before' | 'after' | null;
+  canDragReorder?: boolean;
   selectedTaskId?: string | null;
+  locatedTaskId?: string | null;
+  locateNonce?: number;
   compactIndex: boolean;
+  isBlueprintActive?: boolean;
   onSelect: () => void;
   onCollapse: () => void;
+  onOpenBlueprint?: () => void;
   onHoverChange?: (hovering: boolean) => void;
   onSelectTask?: (taskId: string) => void;
   onUpdateProject: (updated: Project) => void;
@@ -39,8 +59,14 @@ interface ProjectFolioProps {
   onQuickAddTask: (title: string) => void;
   onMoveTaskStatus: (taskId: string, nextStatus: TaskStatus) => void;
   onToggleTaskDone: (taskId: string) => void;
+  onCycleTaskPriority?: (taskId: string) => void;
   onTaskContextMenu: (e: React.MouseEvent, task: Task) => void;
   onProjectContextMenu: (e: React.MouseEvent) => void;
+  onProjectDragStart?: (e: React.DragEvent) => void;
+  onProjectDragOver?: (e: React.DragEvent) => void;
+  onProjectDragLeave?: (e: React.DragEvent) => void;
+  onProjectDrop?: (e: React.DragEvent) => void;
+  onProjectDragEnd?: () => void;
 }
 
 // Preserves Helix's signature 5-tone monochrome paper gradation with cleaner modern neutral tints
@@ -50,6 +76,15 @@ const SWATCH_BG_CLASSES: Record<Project['swatchShade'], string> = {
   2: 'bg-[#F8F8F9] dark:bg-[#17171A]',
   3: 'bg-[#F3F3F5] dark:bg-[#151517]',
   4: 'bg-[#EEEEF0] dark:bg-[#131315]',
+};
+
+// Postmodern transparent instrument 5-tone optical glass gradation (subtle layered acrylic depth)
+const OPTICAL_SWATCH_CLASSES: Record<Project['swatchShade'], string> = {
+  0: 'bg-white/95 dark:bg-white/[0.068]',
+  1: 'bg-white/84 dark:bg-white/[0.056]',
+  2: 'bg-white/74 dark:bg-white/[0.045]',
+  3: 'bg-white/64 dark:bg-white/[0.034]',
+  4: 'bg-white/54 dark:bg-white/[0.025]',
 };
 
 const COLUMNS: { status: TaskStatus; label: string; symbol: string }[] = [
@@ -76,10 +111,19 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
   todayIso,
   isHovered = false,
   isFocused = false,
+  isMultipleExpanded = false,
+  schedulingMode = false,
+  uiStyle = 'helix',
+  dropPosition = null,
+  canDragReorder = false,
   selectedTaskId = null,
+  locatedTaskId = null,
+  locateNonce = 0,
   compactIndex,
+  isBlueprintActive = false,
   onSelect,
   onCollapse,
+  onOpenBlueprint,
   onHoverChange,
   onSelectTask,
   onUpdateProject,
@@ -90,20 +134,29 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
   onQuickAddTask,
   onMoveTaskStatus,
   onToggleTaskDone,
+  onCycleTaskPriority,
   onTaskContextMenu,
   onProjectContextMenu,
+  onProjectDragStart,
+  onProjectDragOver,
+  onProjectDragLeave,
+  onProjectDrop,
+  onProjectDragEnd,
 }) => {
   const [boardMode, setBoardMode] = useState<'board' | 'list'>('list');
   const [taskFilter, setTaskFilter] = useState<'all' | 'active' | 'blocked' | 'unscheduled'>('all');
+  const [scheduleListFilter, setScheduleListFilter] = useState<'all' | 'unscheduled'>('all');
   const [quickTitle, setQuickTitle] = useState('');
   const [managingProject, setManagingProject] = useState(false);
   const [dragOverColumn, setDragOverColumn] = useState<TaskStatus | null>(null);
+  const [pulsingTaskId, setPulsingTaskId] = useState<string | null>(null);
 
   const [draftCode, setDraftCode] = useState(project.code);
   const [draftName, setDraftName] = useState(project.name);
   const [draftStage, setDraftStage] = useState(project.currentStage);
-  const [draftMilestone, setDraftMilestone] = useState(project.nextMilestone);
-  const [draftMilestoneDate, setDraftMilestoneDate] = useState(project.nextMilestoneDate);
+  const [draftMilestones, setDraftMilestones] = useState<ProjectMilestone[]>(() =>
+    getProjectMilestones(project)
+  );
   const [draftBlocker, setDraftBlocker] = useState(project.keyBlocker);
   const [draftOwner, setDraftOwner] = useState(project.owner);
   const [draftSummary, setDraftSummary] = useState(project.summary);
@@ -114,8 +167,7 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
     setDraftCode(project.code);
     setDraftName(project.name);
     setDraftStage(project.currentStage);
-    setDraftMilestone(project.nextMilestone);
-    setDraftMilestoneDate(project.nextMilestoneDate);
+    setDraftMilestones(getProjectMilestones(project));
     setDraftBlocker(project.keyBlocker);
     setDraftOwner(project.owner);
     setDraftSummary(project.summary);
@@ -127,18 +179,17 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
   const handleSaveProjectMeta = (e: React.FormEvent) => {
     e.preventDefault();
     if (!draftName.trim()) return;
-    onUpdateProject({
+    const baseUpdated: Project = {
       ...project,
       code: draftCode.trim() || project.code,
       name: draftName.trim(),
       currentStage: draftStage.trim() || '进行中',
-      nextMilestone: draftMilestone.trim() || '待定节点',
-      nextMilestoneDate: draftMilestoneDate,
       keyBlocker: draftBlocker.trim(),
       owner: draftOwner.trim() || '未指定',
       summary: draftSummary.trim(),
       swatchShade: draftShade,
-    });
+    };
+    onUpdateProject(applyProjectMilestones(baseUpdated, draftMilestones));
     setManagingProject(false);
   };
 
@@ -152,13 +203,26 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
 
   const totalTasks = project.tasks.length;
   const doneTasks = project.tasks.filter((t) => t.status === 'done').length;
-  const blockedTasks = project.tasks.filter((t) => t.status === 'blocked');
-  const blockedTasksCount = blockedTasks.length;
+  const inProgressTasksCount = project.tasks.filter((t) => t.status === 'in_progress').length;
+  const blockedTasksCount = project.tasks.filter((t) => t.status === 'blocked').length;
+  const todoTasksCount = Math.max(
+    0,
+    totalTasks - doneTasks - inProgressTasksCount - blockedTasksCount
+  );
   const activeTasks = project.tasks.filter((t) => t.status !== 'done');
   const unscheduledTasksCount = project.tasks.filter(
     (t) => !t.scheduledDate && t.status !== 'done'
   ).length;
   const progressPercent = totalTasks > 0 ? Math.round((doneTasks / totalTasks) * 100) : 0;
+  const donePct = totalTasks > 0 ? (doneTasks / totalTasks) * 100 : 0;
+  const inProgressPct = totalTasks > 0 ? (inProgressTasksCount / totalTasks) * 100 : 0;
+  const blockedPct = totalTasks > 0 ? (blockedTasksCount / totalTasks) * 100 : 0;
+  const milestoneInfo = getRelativeDaysInfo(project.nextMilestoneDate, todayIso);
+  const projectMilestones = getProjectMilestones(project);
+  const extraMilestonesCount = Math.max(
+    0,
+    projectMilestones.filter((m) => !m.done).length - 1
+  );
 
   const filteredTasks = project.tasks.filter((t) => {
     if (taskFilter === 'active') return t.status !== 'done';
@@ -167,10 +231,73 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
     return true;
   });
 
+  const schedulingTasks =
+    scheduleListFilter === 'unscheduled'
+      ? project.tasks.filter((t) => !t.scheduledDate && t.status !== 'done')
+      : project.tasks;
+
   const isExpanded = visualState === 'expanded';
-  const isOverview = visualState === 'overview';
   const isSibling = visualState === 'sibling';
   const hasBlocker = Boolean(project.keyBlocker.trim()) || blockedTasksCount > 0;
+  const isMac = uiStyle === 'macos';
+  const isInstrument = uiStyle === 'instrument';
+  const isModern = isMac || isInstrument;
+
+  // 2-stage render state so CSS grid-template-rows genuinely animates on BOTH open and close
+  const [shouldRenderBody, setShouldRenderBody] = useState(isExpanded);
+  const [isVisualOpen, setIsVisualOpen] = useState(false);
+
+  useEffect(() => {
+    if (isExpanded) {
+      setShouldRenderBody(true);
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => {
+          setIsVisualOpen(true);
+        });
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        window.cancelAnimationFrame(raf2);
+      };
+    }
+
+    setIsVisualOpen(false);
+    const timer = window.setTimeout(() => {
+      setShouldRenderBody(false);
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [isExpanded]);
+
+  // Ensure located task is un-filtered and briefly highlighted when located from SchedulePlane
+  useEffect(() => {
+    if (!locatedTaskId || !locateNonce) return;
+    const match = project.tasks.find((t) => t.id === locatedTaskId);
+    if (!match) return;
+
+    if (taskFilter !== 'all') {
+      const hiddenByTaskFilter =
+        (taskFilter === 'active' && match.status === 'done') ||
+        (taskFilter === 'blocked' && match.status !== 'blocked') ||
+        (taskFilter === 'unscheduled' && (Boolean(match.scheduledDate) || match.status === 'done'));
+      if (hiddenByTaskFilter) {
+        setTaskFilter('all');
+      }
+    }
+
+    if (
+      scheduleListFilter === 'unscheduled' &&
+      (Boolean(match.scheduledDate) || match.status === 'done')
+    ) {
+      setScheduleListFilter('all');
+    }
+
+    setPulsingTaskId(locatedTaskId);
+    const timer = window.setTimeout(() => {
+      setPulsingTaskId((prev) => (prev === locatedTaskId ? null : prev));
+    }, 1250);
+    return () => window.clearTimeout(timer);
+  }, [locatedTaskId, locateNonce, project.tasks, taskFilter, scheduleListFilter]);
 
   const parseDraggedTask = (
     e: React.DragEvent
@@ -188,84 +315,50 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
     return null;
   };
 
-  const renderHoverDetail = () => (
-    <>
-      <div className="h-[16px] flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2 min-w-0">
-          <div
-            className="flex items-center gap-1 shrink-0"
-            aria-label={`进度 ${doneTasks}/${totalTasks}`}
-          >
-            {project.tasks.slice(0, 12).map((t) => (
-              <span
-                key={t.id}
-                className={`h-1.5 w-3 rounded-full ${
-                  t.status === 'done'
-                    ? 'bg-neutral-800 dark:bg-neutral-100'
-                    : t.status === 'in_progress'
-                    ? 'bg-neutral-400 dark:bg-neutral-400'
-                    : t.status === 'blocked'
-                    ? 'border border-neutral-800 dark:border-neutral-200 bg-transparent'
-                    : 'bg-neutral-200 dark:bg-neutral-700'
-                }`}
-              />
-            ))}
-            {totalTasks === 0 && <span className="text-[11px] text-neutral-400">暂无任务</span>}
-          </div>
-          <span className="font-mono text-[11px] text-neutral-400 dark:text-neutral-500 truncate">
-            {doneTasks}/{totalTasks} · 待推进 {activeTasks.length}
-          </span>
-        </div>
-        <span className="text-[11px] text-neutral-400 dark:text-neutral-500 whitespace-nowrap shrink-0">
-          {project.owner}
-        </span>
-      </div>
-
-      {blockedTasks.length > 0 && blockedTasks[0].blockerNote ? (
-        <div className="h-[22px] px-2.5 flex items-center bg-black/[0.035] dark:bg-white/[0.05] rounded-md text-[11px] text-neutral-700 dark:text-neutral-300 truncate">
-          <span className="font-mono font-medium text-neutral-900 dark:text-neutral-100 mr-1.5 shrink-0">
-            ◆ 卡点
-          </span>
-          <span className="truncate">{blockedTasks[0].blockerNote}</span>
-        </div>
-      ) : activeTasks.length > 0 ? (
-        <div className="h-[22px] flex items-center justify-between gap-2 text-xs text-neutral-600 dark:text-neutral-300">
-          <span className="truncate">
-            <span className="font-mono text-[11px] mr-1.5 text-neutral-400">
-              {activeTasks[0].status === 'blocked'
-                ? '■'
-                : activeTasks[0].status === 'in_progress'
-                ? '◐'
-                : '○'}
-            </span>
-            {activeTasks[0].title}
-          </span>
-          <span className="font-mono text-[11px] text-neutral-400 shrink-0">
-            {formatShortDate(activeTasks[0].scheduledDate)}
-            {activeTasks[0].startHour !== undefined
-              ? ` ${formatHourSlot(activeTasks[0].startHour)}`
-              : ''}
-          </span>
-        </div>
-      ) : (
-        <div className="h-[22px] flex items-center text-[11px] text-neutral-400 dark:text-neutral-500 truncate">
-          {project.summary || '全部任务已推进完成'}
-        </div>
-      )}
-    </>
-  );
-
   return (
     <article
-      className={`folio-card group relative flex flex-col rounded-xl border transition-[background-color,border-color,box-shadow,opacity] duration-150 overflow-hidden ${
-        isExpanded
-          ? 'flex-1 min-h-[320px] bg-white dark:bg-[#19191B] border-black/[0.1] dark:border-white/[0.12] shadow-[0_8px_28px_-10px_rgba(0,0,0,0.09)] dark:shadow-[0_12px_32px_-10px_rgba(0,0,0,0.5)] z-10'
+      data-project-id={project.id}
+      draggable={canDragReorder && !isExpanded}
+      onDragStart={canDragReorder && !isExpanded ? onProjectDragStart : undefined}
+      onDragOver={canDragReorder ? onProjectDragOver : undefined}
+      onDragLeave={canDragReorder ? onProjectDragLeave : undefined}
+      onDrop={canDragReorder ? onProjectDrop : undefined}
+      onDragEnd={canDragReorder ? onProjectDragEnd : undefined}
+      className={`folio-card group relative flex flex-col rounded-xl border transition-[background-color,border-color,box-shadow,opacity] duration-200 ease-out overflow-hidden ${
+        dropPosition === 'before'
+          ? isModern
+            ? 'ring-2 ring-inset ring-neutral-900/20 dark:ring-neutral-200/20 border-t-2 border-t-neutral-900 dark:border-t-neutral-200'
+            : 'ring-2 ring-inset ring-neutral-900/25 dark:ring-neutral-100/25 border-t-2 border-t-neutral-900 dark:border-t-neutral-100'
+          : dropPosition === 'after'
+          ? isModern
+            ? 'ring-2 ring-inset ring-neutral-900/20 dark:ring-neutral-200/20 border-b-2 border-b-neutral-900 dark:border-b-neutral-200'
+            : 'ring-2 ring-inset ring-neutral-900/25 dark:ring-neutral-100/25 border-b-2 border-b-neutral-900 dark:border-b-neutral-100'
+          : ''
+      } ${
+        isInstrument
+          ? isExpanded
+            ? 'shrink-0 bg-white/96 dark:bg-[#232327]/96 backdrop-blur-md border-black/[0.11] dark:border-white/[0.15] shadow-[0_10px_28px_-10px_rgba(0,0,0,0.09),inset_0_1px_0_rgba(255,255,255,0.95)] dark:shadow-[0_14px_34px_-10px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.08)] z-10'
+            : isSibling
+            ? `shrink-0 cursor-pointer ${OPTICAL_SWATCH_CLASSES[project.swatchShade]} backdrop-blur-sm border-black/[0.055] dark:border-white/[0.065] opacity-90 hover:opacity-100 hover:bg-white/95 dark:hover:bg-white/[0.085] hover:border-black/[0.11] dark:hover:border-white/[0.13] shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]`
+            : isHovered
+            ? 'shrink-0 cursor-pointer bg-white/98 dark:bg-white/[0.09] backdrop-blur-md border-black/[0.12] dark:border-white/[0.16] shadow-[0_4px_14px_-5px_rgba(0,0,0,0.07),inset_0_1px_0_rgba(255,255,255,0.95)] dark:shadow-[0_6px_18px_-6px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.08)]'
+            : `shrink-0 cursor-pointer ${OPTICAL_SWATCH_CLASSES[project.swatchShade]} backdrop-blur-sm border-black/[0.065] dark:border-white/[0.075] shadow-[0_1px_2px_rgba(0,0,0,0.022),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.055)] hover:border-black/[0.11] dark:hover:border-white/[0.14]`
+          : isMac
+          ? isExpanded
+            ? 'shrink-0 bg-white dark:bg-[#262629] border-neutral-300/90 dark:border-white/[0.14] shadow-[0_8px_24px_-10px_rgba(0,0,0,0.08)] dark:shadow-[0_12px_28px_-10px_rgba(0,0,0,0.5)] z-10'
+            : isSibling
+            ? 'shrink-0 cursor-pointer bg-white/80 dark:bg-[#222224]/85 border-black/[0.05] dark:border-white/[0.06] opacity-90 hover:opacity-100 hover:bg-white dark:hover:bg-[#28282B] hover:border-black/[0.1] dark:hover:border-white/[0.12]'
+            : isHovered
+            ? 'shrink-0 cursor-pointer bg-white dark:bg-[#28282B] border-neutral-300/85 dark:border-white/[0.14] shadow-[0_3px_12px_-4px_rgba(0,0,0,0.06)] dark:shadow-[0_6px_16px_-6px_rgba(0,0,0,0.42)]'
+            : 'shrink-0 cursor-pointer bg-white dark:bg-[#232325] border-black/[0.06] dark:border-white/[0.07] shadow-[0_1px_2px_rgba(0,0,0,0.02)] hover:border-black/[0.11] dark:hover:border-white/[0.13]'
+          : isExpanded
+          ? 'shrink-0 bg-white dark:bg-[#19191B] border-black/[0.12] dark:border-white/[0.14] shadow-[0_8px_28px_-10px_rgba(0,0,0,0.09)] dark:shadow-[0_12px_32px_-10px_rgba(0,0,0,0.5)] z-10'
           : isSibling
-          ? `shrink-0 cursor-pointer ${SWATCH_BG_CLASSES[project.swatchShade]} border-black/[0.05] dark:border-white/[0.06] opacity-80 hover:opacity-100 hover:border-black/[0.12] dark:hover:border-white/[0.14]`
-          : `shrink-0 cursor-pointer ${SWATCH_BG_CLASSES[project.swatchShade]} ${
+          ? `shrink-0 cursor-pointer ${SWATCH_BG_CLASSES[project.swatchShade]} border-black/[0.055] dark:border-white/[0.065] opacity-90 hover:opacity-100 hover:bg-white dark:hover:bg-[#1F1F23] hover:border-black/[0.13] dark:hover:border-white/[0.15]`
+          : `shrink-0 cursor-pointer ${
               isHovered
-                ? 'border-black/[0.14] dark:border-white/[0.18] shadow-[0_6px_18px_-6px_rgba(0,0,0,0.08)] dark:shadow-[0_8px_22px_-6px_rgba(0,0,0,0.45)]'
-                : 'border-black/[0.065] dark:border-white/[0.07] shadow-[0_1px_2px_rgba(0,0,0,0.025)] hover:border-black/[0.12] dark:hover:border-white/[0.14]'
+                ? 'bg-white dark:bg-[#202024] border-black/[0.15] dark:border-white/[0.18] shadow-[0_4px_14px_-6px_rgba(0,0,0,0.08)] dark:shadow-[0_6px_18px_-6px_rgba(0,0,0,0.45)]'
+                : `${SWATCH_BG_CLASSES[project.swatchShade]} border-black/[0.065] dark:border-white/[0.07] shadow-[0_1px_2px_rgba(0,0,0,0.025)] hover:border-black/[0.12] dark:hover:border-white/[0.14]`
             }`
       }`}
       onMouseEnter={() => onHoverChange?.(true)}
@@ -289,15 +382,26 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
     >
       {/* Unified Continuous Folio Header */}
       <div
+        draggable={canDragReorder && isExpanded}
+        onDragStart={canDragReorder && isExpanded ? onProjectDragStart : undefined}
+        onDragEnd={canDragReorder && isExpanded ? onProjectDragEnd : undefined}
         onClick={isExpanded ? onCollapse : undefined}
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
           onProjectContextMenu(e);
         }}
-        title={isExpanded ? '点击顶部收起档案 (Esc) · 右键更多操作' : '点击展开 · 右键更多操作'}
+        title={
+          isExpanded
+            ? '点击收起 · 拖动标题栏可调整顺序 · 右键更多操作'
+            : '点击展开 · 拖拽调整顺序 · 右键更多操作'
+        }
         className={`relative flex flex-col select-none ${
-          compactIndex ? 'px-3.5 py-2.5' : 'px-4 py-3.5'
+          schedulingMode
+            ? 'px-3 py-2'
+            : compactIndex
+            ? 'px-3 py-2.5'
+            : 'px-3.5 py-3'
         } ${
           isExpanded
             ? 'shrink-0 cursor-pointer hover:bg-black/[0.015] dark:hover:bg-white/[0.02] transition-colors border-b border-black/[0.06] dark:border-white/[0.07]'
@@ -305,11 +409,22 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
         }`}
       >
         {/* Row 1: Continuous Spine Line */}
-        <div className="h-[22px] flex items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="h-[22px] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            {canDragReorder && (
+              <GripVertical
+                strokeWidth={1.6}
+                className="w-3.5 h-3.5 -ml-1 shrink-0 text-neutral-300 dark:text-neutral-700 opacity-0 group-hover:opacity-100 transition-opacity cursor-grab active:cursor-grabbing"
+                aria-hidden="true"
+              />
+            )}
             <span
               className={`font-mono text-[11px] tracking-tight shrink-0 px-1.5 py-0.5 rounded-md transition-colors ${
-                isExpanded || isFocused || isHovered
+                isModern
+                  ? isExpanded || isFocused || isHovered
+                    ? 'bg-[#1C1C1E] text-white dark:bg-[#F2F2F4] dark:text-[#161617] font-semibold'
+                    : 'bg-[#F2F2F4] dark:bg-white/[0.07] text-neutral-500 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-neutral-100'
+                  : isExpanded || isFocused || isHovered
                   ? 'bg-[#18181A] text-white dark:bg-[#F4F4F5] dark:text-[#111112] font-semibold'
                   : 'bg-black/[0.045] dark:bg-white/[0.06] text-neutral-500 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-neutral-100'
               }`}
@@ -319,170 +434,337 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
 
             <h2
               className={`truncate font-semibold tracking-tight text-neutral-900 dark:text-neutral-100 ${
-                compactIndex ? 'text-xs' : 'text-[14px]'
+                schedulingMode || compactIndex ? 'text-xs' : 'text-[13.5px]'
               }`}
             >
               {project.name}
             </h2>
 
-            {compactIndex && (
-              <span className="hidden sm:inline-flex items-center gap-1.5 text-xs text-neutral-400 dark:text-neutral-500 truncate">
+            {!schedulingMode && compactIndex && (
+              <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] text-neutral-400 dark:text-neutral-500 truncate">
                 <span aria-hidden="true">·</span>
                 <span className="truncate">{project.currentStage}</span>
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {compactIndex ? (
-              <>
-                {hasBlocker && (
-                  <span className="font-mono text-[10px] font-medium text-neutral-900 dark:text-neutral-100 whitespace-nowrap">
-                    ◆ 卡点
-                  </span>
-                )}
-                <span className="font-mono text-[11px] text-neutral-400 dark:text-neutral-500 whitespace-nowrap">
-                  {formatShortDate(project.nextMilestoneDate)}
-                </span>
-                <span className="font-mono text-[11px] text-neutral-400 dark:text-neutral-500 whitespace-nowrap">
-                  {doneTasks}/{totalTasks}
-                </span>
-              </>
-            ) : (
-              <div className="flex items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
-                <span className="font-medium text-neutral-700 dark:text-neutral-300">
-                  {project.currentStage}
-                </span>
-                <span aria-hidden="true" className="text-neutral-300 dark:text-neutral-700">
-                  /
-                </span>
-                <span className="font-mono text-[11px] text-neutral-400 dark:text-neutral-500">
-                  {doneTasks}/{totalTasks}
-                </span>
-              </div>
-            )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {schedulingMode ? (
+              isExpanded ? (
+                /* Scheduling Mode Expanded Header Controls: Task Counts + Compact Filter + Quick Actions */
+                <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                  <div className="inline-flex items-center p-0.5 bg-black/[0.045] dark:bg-white/[0.07] rounded-md">
+                    <button
+                      type="button"
+                      onClick={() => setScheduleListFilter('all')}
+                      className={`px-1.5 py-0.5 font-mono text-[10px] leading-none rounded-[4px] transition-colors whitespace-nowrap cursor-pointer ${
+                        scheduleListFilter === 'all'
+                          ? 'bg-white dark:bg-[#2A2A2D] text-neutral-950 dark:text-white font-medium shadow-[0_1px_1px_rgba(0,0,0,0.08)]'
+                          : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200'
+                      }`}
+                    >
+                      共 {totalTasks}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setScheduleListFilter('unscheduled')}
+                      className={`px-1.5 py-0.5 font-mono text-[10px] leading-none rounded-[4px] transition-colors whitespace-nowrap cursor-pointer ${
+                        scheduleListFilter === 'unscheduled'
+                          ? 'bg-white dark:bg-[#2A2A2D] text-neutral-950 dark:text-white font-medium shadow-[0_1px_1px_rgba(0,0,0,0.08)]'
+                          : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200'
+                      }`}
+                    >
+                      待排 {unscheduledTasksCount}
+                    </button>
+                  </div>
 
-            {isExpanded && (
-              <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                <button
-                  type="button"
-                  onClick={openManagePanel}
-                  className={`inline-flex items-center gap-1.5 rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                    compactIndex ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1 text-xs'
-                  } ${
-                    managingProject
-                      ? 'bg-[#18181A] text-white dark:bg-[#F4F4F5] dark:text-[#111112]'
-                      : 'bg-black/[0.04] dark:bg-white/[0.06] text-neutral-600 dark:text-neutral-300 hover:bg-black/[0.08] dark:hover:bg-white/[0.11] hover:text-neutral-950 dark:hover:text-white'
-                  }`}
-                >
-                  <SlidersHorizontal strokeWidth={1.7} className="w-3 h-3" />
-                  管理
-                </button>
-              </div>
+                  {onOpenBlueprint && (
+                    <button
+                      type="button"
+                      onClick={onOpenBlueprint}
+                      title="在右侧展开此项目的平面总图"
+                      aria-label="展开项目总图"
+                      className={`p-1 rounded-md transition-colors cursor-pointer ${
+                        isBlueprintActive
+                          ? 'bg-[#1C1C1E] text-white dark:bg-[#F2F2F4] dark:text-[#161617]'
+                          : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-950 dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.1]'
+                      }`}
+                    >
+                      <Compass strokeWidth={1.75} className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={onOpenNewTask}
+                    title="新增详细任务"
+                    aria-label="新增详细任务"
+                    className="p-1 text-neutral-500 dark:text-neutral-400 hover:text-neutral-950 dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.1] rounded-md transition-colors cursor-pointer"
+                  >
+                    <Plus strokeWidth={1.85} className="w-3.5 h-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onCollapse}
+                    title="收起项目"
+                    aria-label="收起项目"
+                    className="p-1 text-neutral-500 dark:text-neutral-400 hover:text-neutral-950 dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.1] rounded-md transition-colors cursor-pointer"
+                  >
+                    <ChevronUp strokeWidth={1.85} className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
+                /* Scheduling Mode Collapsed Card: Crisp Task Count Focus */
+                <div className="flex items-center gap-1.5 font-mono text-[11px] whitespace-nowrap">
+                  {unscheduledTasksCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded bg-black/[0.06] dark:bg-white/[0.1] text-neutral-800 dark:text-neutral-200 text-[10px] font-medium">
+                      待排 {unscheduledTasksCount}
+                    </span>
+                  )}
+                  <span className="text-neutral-400 dark:text-neutral-500 tabular-nums">
+                    共 {totalTasks} 项
+                  </span>
+                </div>
+              )
+            ) : (
+              <>
+                {compactIndex ? (
+                  <>
+                    {hasBlocker &&
+                      (isModern ? (
+                        <span
+                          aria-label="含卡点"
+                          className="w-1.5 h-1.5 rounded-full bg-[#C44536] dark:bg-[#DC685A] shrink-0"
+                        />
+                      ) : (
+                        <span className="font-mono text-[10px] font-medium text-[#D93829] dark:text-[#EB5446] whitespace-nowrap">
+                          ◆
+                        </span>
+                      ))}
+                    <span
+                      className={`font-mono text-[11px] whitespace-nowrap ${
+                        milestoneInfo.overdue
+                          ? isModern
+                            ? 'text-[#C44536] dark:text-[#DC685A] font-medium'
+                            : 'text-[#D93829] dark:text-[#EB5446] font-semibold'
+                          : milestoneInfo.urgent
+                          ? 'text-neutral-800 dark:text-neutral-200 font-medium'
+                          : 'text-neutral-400 dark:text-neutral-500'
+                      }`}
+                    >
+                      {milestoneInfo.label}
+                    </span>
+                    <span className="font-mono text-[11px] text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
+                      {progressPercent}%
+                    </span>
+                  </>
+                ) : (
+                  <div className="flex items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
+                    <span className="font-medium text-neutral-700 dark:text-neutral-300">
+                      {project.currentStage}
+                    </span>
+                    <span aria-hidden="true" className="text-neutral-300 dark:text-neutral-700">
+                      /
+                    </span>
+                    <span className="font-mono text-[11px] text-neutral-700 dark:text-neutral-300 font-medium">
+                      {progressPercent}%
+                    </span>
+                    <span className="font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
+                      ({doneTasks}/{totalTasks})
+                    </span>
+                  </div>
+                )}
+
+                {isExpanded && (
+                  <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                    {onOpenBlueprint && (
+                      <button
+                        type="button"
+                        onClick={onOpenBlueprint}
+                        title="在右侧展开此项目的平面总图（支持图片 / PDF 标注）"
+                        className={`inline-flex items-center gap-1 rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                          compactIndex ? 'px-2 py-1 text-[11px]' : 'px-2 py-1 text-xs'
+                        } ${
+                          isBlueprintActive
+                            ? isModern
+                              ? 'bg-[#1C1C1E] text-white dark:bg-[#F2F2F4] dark:text-[#161617] font-medium'
+                              : 'bg-[#18181A] text-white dark:bg-[#F4F4F5] dark:text-[#111112]'
+                            : 'bg-black/[0.04] dark:bg-white/[0.06] text-neutral-600 dark:text-neutral-300 hover:bg-black/[0.08] dark:hover:bg-white/[0.11] hover:text-neutral-950 dark:hover:text-white'
+                        }`}
+                      >
+                        <Compass strokeWidth={1.7} className="w-3 h-3" />
+                        总图
+                        {(project.blueprintAnnotations?.length ?? 0) > 0 && (
+                          <span className="font-mono text-[10px] opacity-75">
+                            {project.blueprintAnnotations!.length}
+                          </span>
+                        )}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={openManagePanel}
+                      className={`inline-flex items-center gap-1 rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                        compactIndex ? 'px-2 py-1 text-[11px]' : 'px-2 py-1 text-xs'
+                      } ${
+                        managingProject
+                          ? isModern
+                            ? 'bg-[#1C1C1E] text-white dark:bg-[#F2F2F4] dark:text-[#161617] font-medium'
+                            : 'bg-[#18181A] text-white dark:bg-[#F4F4F5] dark:text-[#111112]'
+                          : 'bg-black/[0.04] dark:bg-white/[0.06] text-neutral-600 dark:text-neutral-300 hover:bg-black/[0.08] dark:hover:bg-white/[0.11] hover:text-neutral-950 dark:hover:text-white'
+                      }`}
+                    >
+                      <SlidersHorizontal strokeWidth={1.7} className="w-3 h-3" />
+                      管理
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onCollapse}
+                      title="收起项目"
+                      className="inline-flex items-center gap-0.5 px-2 py-1 text-xs bg-black/[0.04] dark:bg-white/[0.06] text-neutral-600 dark:text-neutral-300 hover:bg-black/[0.08] dark:hover:bg-white/[0.11] hover:text-neutral-950 dark:hover:text-white rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <ChevronUp strokeWidth={1.8} className="w-3.5 h-3.5" />
+                      收起
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
 
-        {/* Row 2 (Loose Mode) */}
-        {!compactIndex && (
-          <div className="mt-2 h-[18px] pl-8 flex items-center gap-2 text-xs min-w-0">
-            <span className="text-neutral-400 dark:text-neutral-500 truncate min-w-0">
-              节点{' '}
-              <span className="text-neutral-700 dark:text-neutral-300">
-                {project.nextMilestone}
-              </span>{' '}
-              <span className="font-mono text-[11px] text-neutral-400 dark:text-neutral-500">
-                {formatShortDate(project.nextMilestoneDate)}
-              </span>
-            </span>
-
-            <span aria-hidden="true" className="text-neutral-300 dark:text-neutral-700 shrink-0">
-              ·
-            </span>
-
-            {project.keyBlocker ? (
-              <span className="inline-flex items-center gap-1 text-neutral-800 dark:text-neutral-200 min-w-0 shrink">
-                <span className="font-mono text-[10px] font-semibold text-neutral-900 dark:text-neutral-100 shrink-0">
-                  ◆
+        {/* Row 2 (Browse Loose Mode Only): Milestone countdown + Key Blocker */}
+        {!schedulingMode && !compactIndex && (
+          <div className="mt-1.5 h-[18px] pl-7 flex items-center justify-between gap-2 text-xs min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-neutral-400 dark:text-neutral-500 truncate min-w-0">
+                <span className="text-neutral-700 dark:text-neutral-300">
+                  {project.nextMilestone}
+                </span>{' '}
+                <span
+                  className={`font-mono text-[11px] ${
+                    milestoneInfo.overdue
+                      ? isModern
+                        ? 'text-[#C44536] dark:text-[#DC685A] font-medium'
+                        : 'text-[#D93829] dark:text-[#EB5446] font-semibold'
+                      : milestoneInfo.urgent
+                      ? isModern
+                        ? 'text-neutral-800 dark:text-neutral-200 font-medium'
+                        : 'text-neutral-700 dark:text-neutral-200 font-medium'
+                      : 'text-neutral-400 dark:text-neutral-500'
+                  }`}
+                >
+                  {milestoneInfo.label}
                 </span>
-                <span className="truncate font-medium">{project.keyBlocker}</span>
+                {extraMilestonesCount > 0 && (
+                  <span
+                    title={`另有 ${extraMilestonesCount} 个后续里程碑节点`}
+                    className="ml-1 font-mono text-[10px] text-neutral-400 dark:text-neutral-500"
+                  >
+                    +{extraMilestonesCount}
+                  </span>
+                )}
               </span>
-            ) : (
-              <span className="text-neutral-400 dark:text-neutral-500 whitespace-nowrap shrink-0">
-                推进顺畅
+
+              <span aria-hidden="true" className="text-neutral-300 dark:text-neutral-700 shrink-0">
+                ·
+              </span>
+
+              {project.keyBlocker ? (
+                <span className="inline-flex items-center gap-1.5 text-neutral-700 dark:text-neutral-200 min-w-0 shrink">
+                  {isModern ? (
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#C44536] dark:bg-[#DC685A] shrink-0" />
+                  ) : (
+                    <span className="font-mono text-[10px] font-semibold text-[#D93829] dark:text-[#EB5446] shrink-0">
+                      ◆
+                    </span>
+                  )}
+                  <span className="truncate font-medium">{project.keyBlocker}</span>
+                </span>
+              ) : (
+                <span className="text-neutral-400 dark:text-neutral-500 whitespace-nowrap shrink-0">
+                  推进顺畅
+                </span>
+              )}
+            </div>
+
+            {isExpanded && (
+              <span className="hidden sm:inline-flex items-center gap-2 font-mono text-[10px] text-neutral-400 dark:text-neutral-500 shrink-0">
+                <span className="text-neutral-800 dark:text-neutral-200">● {doneTasks}</span>
+                <span>◐ {inProgressTasksCount}</span>
+                {blockedTasksCount > 0 && (
+                  <span
+                    className={
+                      isModern
+                        ? 'text-[#C44536] dark:text-[#DC685A] font-medium'
+                        : 'text-[#D93829] dark:text-[#EB5446] font-semibold'
+                    }
+                  >
+                    ■ {blockedTasksCount}
+                  </span>
+                )}
+                <span>○ {todoTasksCount}</span>
               </span>
             )}
           </div>
         )}
 
-        {/* Whisper-thin progress meter on expanded header */}
-        {isExpanded && totalTasks > 0 && (
+        {/* 4-State Segmented Progress Bar (Browse Mode Only) */}
+        {!schedulingMode && (
           <div
-            aria-hidden="true"
-            className="absolute left-0 right-0 bottom-0 h-[2px] bg-transparent overflow-hidden"
+            className="mt-2 pl-7 flex items-center gap-2"
+            title={`已完成 ${doneTasks} · 进行中 ${inProgressTasksCount} · 卡点 ${blockedTasksCount} · 待办 ${todoTasksCount}`}
           >
             <div
-              className="h-full bg-neutral-900/25 dark:bg-neutral-100/30 transition-all duration-300"
-              style={{ width: `${progressPercent}%` }}
-            />
-          </div>
-        )}
-
-        {/* Uniform Downward Hover Preview Drawer (Overview Mode) */}
-        {isOverview && (
-          <div
-            className={`overflow-hidden transition-[height,opacity] duration-150 ease-[cubic-bezier(0.2,0.9,0.3,1)] ${
-              isHovered
-                ? compactIndex
-                  ? 'h-[92px] opacity-100'
-                  : 'h-[66px] opacity-100'
-                : 'h-0 opacity-0'
-            }`}
-            aria-hidden={!isHovered}
-          >
-            <div className="mt-2.5 pt-2.5 pl-8 border-t border-black/[0.06] dark:border-white/[0.07] space-y-1.5">
-              {compactIndex && (
-                <div className="h-[18px] flex items-center gap-2 text-xs min-w-0">
-                  <span className="text-neutral-400 dark:text-neutral-500 truncate min-w-0">
-                    节点{' '}
-                    <span className="text-neutral-700 dark:text-neutral-300">
-                      {project.nextMilestone}
-                    </span>{' '}
-                    <span className="font-mono text-[11px] text-neutral-400">
-                      {formatShortDate(project.nextMilestoneDate)}
-                    </span>
-                  </span>
-                  <span
-                    aria-hidden="true"
-                    className="text-neutral-300 dark:text-neutral-700 shrink-0"
-                  >
-                    ·
-                  </span>
-                  {project.keyBlocker ? (
-                    <span className="inline-flex items-center gap-1 text-neutral-800 dark:text-neutral-200 min-w-0 shrink">
-                      <span className="font-mono text-[10px] font-semibold shrink-0">◆</span>
-                      <span className="truncate font-medium">{project.keyBlocker}</span>
-                    </span>
-                  ) : (
-                    <span className="text-neutral-400 dark:text-neutral-500 whitespace-nowrap shrink-0">
-                      推进顺畅
-                    </span>
-                  )}
-                </div>
+              className={`relative flex-1 rounded-full bg-black/[0.055] dark:bg-white/[0.08] overflow-hidden flex ${
+                isInstrument ? 'h-[3.5px]' : 'h-[3px]'
+              }`}
+            >
+              {donePct > 0 && (
+                <span
+                  className={`h-full transition-[width] duration-200 ${
+                    isModern
+                      ? 'bg-[#2C2C2E] dark:bg-[#D4D4D8]'
+                      : 'bg-neutral-900 dark:bg-neutral-100'
+                  }`}
+                  style={{ width: `${donePct}%` }}
+                />
               )}
-              {renderHoverDetail()}
+              {inProgressPct > 0 && (
+                <span
+                  className={`h-full transition-[width] duration-200 ${
+                    isModern
+                      ? 'bg-[#B4B4BC] dark:bg-[#63636A]'
+                      : 'bg-neutral-400 dark:bg-neutral-500'
+                  }`}
+                  style={{ width: `${inProgressPct}%` }}
+                />
+              )}
+              {blockedPct > 0 && (
+                <span
+                  className="h-full progress-blocked-hatch transition-[width] duration-200"
+                  style={{ width: `${blockedPct}%` }}
+                />
+              )}
+              {isInstrument && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 instrument-gauge-notches"
+                />
+              )}
             </div>
           </div>
         )}
       </div>
 
-      {/* EXPANDED FRONT FACE */}
-      <div className="folio-expand-grid flex-1 min-h-0" data-open={isExpanded}>
-        <div className="folio-expand-inner flex flex-col h-full">
-          {isExpanded && (
-            <div className="flex flex-col flex-1 min-h-0">
-              {/* Inline Project Management Drawer */}
-              {managingProject && (
+      {/* EXPANDED FRONT FACE — True 0fr ↔ 1fr unfold/fold transition */}
+      <div className="folio-expand-grid" data-open={isVisualOpen}>
+        <div className="folio-expand-inner flex flex-col">
+          {shouldRenderBody && (
+            <div className="flex flex-col min-h-0">
+              {/* Inline Project Management Drawer (Browse Mode Only) */}
+              {!schedulingMode && managingProject && (
                 <form
                   onSubmit={handleSaveProjectMeta}
                   className="px-4 py-4 bg-[#F7F7F9] dark:bg-[#141416] border-b border-black/[0.06] dark:border-white/[0.07] space-y-3 shrink-0"
@@ -527,7 +809,9 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
                           <button
                             type="button"
                             onClick={() => onDeleteProject(project.id)}
-                            className="px-2.5 py-0.5 text-xs bg-[#18181A] text-white dark:bg-[#F4F4F5] dark:text-[#111112] rounded-md cursor-pointer"
+                            className={`px-2.5 py-0.5 text-xs cursor-pointer ${getPrimaryBtnClass(
+                              uiStyle
+                            )}`}
                           >
                             确认删除
                           </button>
@@ -581,7 +865,7 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
                       <label className="block text-[11px] text-neutral-400 mb-1 select-none">
                         当前阶段
@@ -595,31 +879,6 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
                     </div>
                     <div>
                       <label className="block text-[11px] text-neutral-400 mb-1 select-none">
-                        下一节点
-                      </label>
-                      <input
-                        type="text"
-                        value={draftMilestone}
-                        onChange={(e) => setDraftMilestone(e.target.value)}
-                        className={INLINE_INPUT_CLASS}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] text-neutral-400 mb-1 select-none">
-                        节点日期
-                      </label>
-                      <ArchivalDatePicker
-                        value={draftMilestoneDate}
-                        todayIso={todayIso}
-                        onChange={setDraftMilestoneDate}
-                        ariaLabel="编辑节点日期"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="block text-[11px] text-neutral-400 mb-1 select-none">
                         重要卡点（留空表示无卡点）
                       </label>
                       <input
@@ -630,36 +889,133 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
                         className={INLINE_INPUT_CLASS}
                       />
                     </div>
-                    <div>
-                      <label className="block text-[11px] text-neutral-400 mb-1 select-none">
-                        纸张灰阶与简述
+                  </div>
+
+                  {/* Multi-Milestone Nodes Editor */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between select-none">
+                      <label className="text-[11px] text-neutral-400">
+                        项目里程碑节点（{draftMilestones.length} · 可在右侧日历拖拽改期）
                       </label>
-                      <div className="flex items-center gap-1.5">
-                        <div className="inline-flex items-center gap-1 shrink-0 select-none">
-                          {([0, 1, 2, 3, 4] as const).map((s) => (
-                            <button
-                              key={s}
-                              type="button"
-                              onClick={() => setDraftShade(s)}
-                              aria-label={`灰阶 ${s + 1}`}
-                              className={`w-5 h-6 border rounded-md cursor-pointer transition-all ${
-                                SWATCH_BG_CLASSES[s]
-                              } ${
-                                draftShade === s
-                                  ? 'border-neutral-900 dark:border-neutral-100 ring-1 ring-neutral-900/50 dark:ring-neutral-100/50'
-                                  : 'border-black/[0.1] dark:border-white/[0.12]'
-                              }`}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraftMilestones((prev) => [
+                            ...prev,
+                            {
+                              id: `ms-${Date.now()}-${prev.length}`,
+                              title: '',
+                              date: todayIso,
+                              done: false,
+                            },
+                          ])
+                        }
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[11px] text-neutral-600 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08] rounded-md transition-colors cursor-pointer"
+                      >
+                        <Plus strokeWidth={1.8} className="w-3 h-3" />
+                        添加节点
+                      </button>
+                    </div>
+                    <div className="space-y-1.5">
+                      {draftMilestones.map((ms) => (
+                        <div key={ms.id} className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDraftMilestones((prev) =>
+                                prev.map((item) =>
+                                  item.id === ms.id ? { ...item, done: !item.done } : item
+                                )
+                              )
+                            }
+                            title={ms.done ? '取消完成' : '标记里程碑已达成'}
+                            className={`w-3.5 h-3.5 shrink-0 border flex items-center justify-center transition-colors cursor-pointer ${getCheckboxShapeClass(
+                              uiStyle
+                            )} ${
+                              ms.done
+                                ? getCheckboxCheckedClass(uiStyle)
+                                : 'border-neutral-300 dark:border-neutral-600'
+                            }`}
+                          >
+                            {ms.done && <Check strokeWidth={2.2} className="w-2.5 h-2.5" />}
+                          </button>
+                          <input
+                            type="text"
+                            value={ms.title}
+                            onChange={(e) =>
+                              setDraftMilestones((prev) =>
+                                prev.map((item) =>
+                                  item.id === ms.id ? { ...item, title: e.target.value } : item
+                                )
+                              )
+                            }
+                            placeholder="里程碑名称（如：终稿评审）…"
+                            className={`${INLINE_INPUT_CLASS} flex-1 min-w-0 ${
+                              ms.done ? 'line-through opacity-60' : ''
+                            }`}
+                          />
+                          <div className="w-[116px] shrink-0">
+                            <ArchivalDatePicker
+                              value={ms.date}
+                              todayIso={todayIso}
+                              onChange={(iso) =>
+                                setDraftMilestones((prev) =>
+                                  prev.map((item) =>
+                                    item.id === ms.id ? { ...item, date: iso } : item
+                                  )
+                                )
+                              }
+                              ariaLabel="编辑里程碑日期"
                             />
-                          ))}
+                          </div>
+                          {draftMilestones.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraftMilestones((prev) =>
+                                  prev.filter((item) => item.id !== ms.id)
+                                )
+                              }
+                              aria-label="删除此节点"
+                              className="p-1 text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 rounded-md cursor-pointer shrink-0"
+                            >
+                              <X strokeWidth={1.7} className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
-                        <input
-                          type="text"
-                          value={draftSummary}
-                          onChange={(e) => setDraftSummary(e.target.value)}
-                          placeholder="项目简述…"
-                          className={`${INLINE_INPUT_CLASS} flex-1 min-w-0`}
-                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-neutral-400 mb-1 select-none">
+                      纸张灰阶与简述
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <div className="inline-flex items-center gap-1 shrink-0 select-none">
+                        {([0, 1, 2, 3, 4] as const).map((s) => (
+                          <button
+                            key={s}
+                            type="button"
+                            onClick={() => setDraftShade(s)}
+                            aria-label={`灰阶 ${s + 1}`}
+                            className={`w-5 h-6 border rounded-md cursor-pointer transition-all ${
+                              SWATCH_BG_CLASSES[s]
+                            } ${
+                              draftShade === s
+                                ? 'border-neutral-900 dark:border-neutral-100 ring-1 ring-neutral-900/50 dark:ring-neutral-100/50'
+                                : 'border-black/[0.1] dark:border-white/[0.12]'
+                            }`}
+                          />
+                        ))}
                       </div>
+                      <input
+                        type="text"
+                        value={draftSummary}
+                        onChange={(e) => setDraftSummary(e.target.value)}
+                        placeholder="项目简述…"
+                        className={`${INLINE_INPUT_CLASS} flex-1 min-w-0`}
+                      />
                     </div>
                   </div>
 
@@ -673,7 +1029,9 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
                     </button>
                     <button
                       type="submit"
-                      className="px-3.5 py-1.5 text-xs font-medium bg-[#18181A] text-white dark:bg-[#F4F4F5] dark:text-[#111112] rounded-lg cursor-pointer"
+                      className={`px-3.5 py-1.5 text-xs font-medium cursor-pointer ${getPrimaryBtnClass(
+                        uiStyle
+                      )}`}
                     >
                       保存档案
                     </button>
@@ -681,46 +1039,48 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
                 </form>
               )}
 
-              {/* Workspace Sub-Toolbar — Lifted Thumb Segmented Controls */}
-              <div className="px-4 py-2.5 border-b border-black/[0.06] dark:border-white/[0.07] flex flex-wrap items-center justify-between gap-2.5 shrink-0 select-none">
-                <div className="flex flex-wrap items-center gap-2">
-                  {/* List / Board Switch */}
-                  <div className="inline-flex items-center p-0.5 bg-black/[0.045] dark:bg-white/[0.07] rounded-lg">
+              {/* Workspace Sub-Toolbar — Compressed Single Row (Hidden in Scheduling Mode) */}
+              {!schedulingMode && (
+                <div className="px-3.5 py-1.5 border-b border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between gap-2 shrink-0 select-none overflow-x-auto no-scrollbar">
+                  {/* Compact List / Board Switch */}
+                  <div className="inline-flex items-center p-0.5 bg-black/[0.045] dark:bg-white/[0.07] rounded-lg shrink-0">
                     <button
                       type="button"
                       onClick={() => setBoardMode('list')}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-md transition-all whitespace-nowrap cursor-pointer ${
+                      title="列表视图"
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded-md transition-all whitespace-nowrap cursor-pointer ${
                         boardMode === 'list'
                           ? 'bg-white dark:bg-[#2A2A2D] text-neutral-950 dark:text-white font-medium shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
                           : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200'
                       }`}
                     >
-                      <List strokeWidth={1.7} className="w-3.5 h-3.5" />
+                      <List strokeWidth={1.7} className="w-3 h-3" />
                       列表
                     </button>
                     <button
                       type="button"
                       onClick={() => setBoardMode('board')}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-md transition-all whitespace-nowrap cursor-pointer ${
+                      title="看板视图"
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded-md transition-all whitespace-nowrap cursor-pointer ${
                         boardMode === 'board'
                           ? 'bg-white dark:bg-[#2A2A2D] text-neutral-950 dark:text-white font-medium shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
                           : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200'
                       }`}
                     >
-                      <Columns3 strokeWidth={1.7} className="w-3.5 h-3.5" />
+                      <Columns3 strokeWidth={1.7} className="w-3 h-3" />
                       看板
                     </button>
                   </div>
 
-                  {/* Task Filter */}
-                  <div className="inline-flex items-center gap-0.5 text-xs">
+                  {/* Compact Task Filter */}
+                  <div className="inline-flex items-center gap-0.5 shrink-0">
                     {(
                       [
                         { key: 'all', label: `全部 ${totalTasks}` },
-                        { key: 'active', label: `未完成 ${activeTasks.length}` },
+                        { key: 'active', label: `未完 ${activeTasks.length}` },
                         { key: 'blocked', label: `卡点 ${blockedTasksCount}` },
                         ...(unscheduledTasksCount > 0 || taskFilter === 'unscheduled'
-                          ? [{ key: 'unscheduled' as const, label: `未排期 ${unscheduledTasksCount}` }]
+                          ? [{ key: 'unscheduled' as const, label: `待排 ${unscheduledTasksCount}` }]
                           : []),
                       ] as const
                     ).map((f) => (
@@ -728,7 +1088,7 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
                         key={f.key}
                         type="button"
                         onClick={() => setTaskFilter(f.key)}
-                        className={`px-2 py-1 rounded-md transition-colors whitespace-nowrap cursor-pointer font-mono text-[11px] ${
+                        className={`px-1.5 py-0.5 rounded-md transition-colors whitespace-nowrap cursor-pointer font-mono text-[10.5px] ${
                           taskFilter === f.key
                             ? 'bg-black/[0.065] dark:bg-white/[0.11] text-neutral-950 dark:text-white font-medium'
                             : 'text-neutral-400 dark:text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200'
@@ -739,32 +1099,181 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
                     ))}
                   </div>
                 </div>
-
-                {/* Inline Quick Add + Full Add */}
-                <div className="flex items-center gap-1.5 flex-1 justify-end min-w-[200px]">
-                  <form onSubmit={handleQuickAddSubmit} className="flex-1 max-w-xs relative">
-                    <input
-                      type="text"
-                      value={quickTitle}
-                      onChange={(e) => setQuickTitle(e.target.value)}
-                      placeholder="快速新增任务，回车提交…"
-                      className="w-full px-2.5 py-1.5 text-xs bg-black/[0.035] dark:bg-white/[0.05] border border-transparent focus:bg-white dark:focus:bg-[#222225] focus:border-black/20 dark:focus:border-white/20 rounded-lg focus:outline-none transition-all"
-                    />
-                  </form>
-                  <button
-                    type="button"
-                    onClick={onOpenNewTask}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-black/[0.055] dark:bg-white/[0.08] text-neutral-900 dark:text-neutral-100 hover:bg-black/[0.09] dark:hover:bg-white/[0.14] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Plus strokeWidth={1.8} className="w-3.5 h-3.5" />
-                    新增
-                  </button>
-                </div>
-              </div>
+              )}
 
               {/* Working Area Content */}
-              <div className="flex-1 min-h-0 overflow-y-auto overflow-x-auto">
-                {boardMode === 'board' ? (
+              <div
+                className={
+                  schedulingMode
+                    ? 'flex flex-col'
+                    : `${
+                        isMultipleExpanded ? 'max-h-[240px]' : 'max-h-[46vh]'
+                      } min-h-[120px] overflow-y-auto overflow-x-auto`
+                }
+              >
+                {schedulingMode ? (
+                  /* SCHEDULING MODE — Full, Unclipped Task List Focused Purely on Tasks & Dragging */
+                  <div className="p-1.5 space-y-0.5">
+                    {schedulingTasks.length === 0 ? (
+                      <div className="py-5 text-center text-xs text-neutral-400 select-none">
+                        {scheduleListFilter === 'unscheduled'
+                          ? '该项目所有未完成任务均已排期'
+                          : '暂无任务'}
+                      </div>
+                    ) : (
+                      schedulingTasks.map((task) => {
+                        const isSelectedTask = task.id === selectedTaskId;
+                        const subTotal = task.subtasks?.length ?? 0;
+                        const subDone = task.subtasks?.filter((s) => s.done).length ?? 0;
+                        const statusMeta =
+                          COLUMNS.find((c) => c.status === task.status) ?? COLUMNS[0];
+                        const nextStatus =
+                          STATUS_ORDER[(STATUS_ORDER.indexOf(task.status) + 1) % STATUS_ORDER.length];
+
+                        return (
+                          <div
+                            key={task.id}
+                            data-task-id={task.id}
+                            draggable
+                            onClick={() => onSelectTask?.(task.id)}
+                            onDoubleClick={(e) => {
+                              e.stopPropagation();
+                              onSelectTask?.(task.id);
+                              onOpenEditTask(task);
+                            }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              onSelectTask?.(task.id);
+                              onTaskContextMenu(e, task);
+                            }}
+                            onDragStart={(e) => {
+                              e.dataTransfer.setData(
+                                'application/helix-task',
+                                JSON.stringify({ projectId: project.id, taskId: task.id })
+                              );
+                              if (task.scheduledDate) {
+                                e.dataTransfer.setData('application/helix-scheduled', '1');
+                              }
+                              e.dataTransfer.effectAllowed = 'move';
+                            }}
+                            title={`${task.title}（单击选中，双击编辑）`}
+                            className={`group/row px-2 py-1.5 rounded-lg flex items-center justify-between gap-2 transition-colors cursor-pointer active:cursor-grabbing select-none ${
+                              pulsingTaskId === task.id ? 'locate-task-pulse' : ''
+                            } ${
+                              isSelectedTask
+                                ? 'bg-black/[0.055] dark:bg-white/[0.09] ring-1 ring-inset ring-black/[0.1] dark:ring-white/[0.14]'
+                                : 'hover:bg-black/[0.03] dark:hover:bg-white/[0.045]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                              <GripVertical
+                                strokeWidth={1.6}
+                                className="w-3.5 h-3.5 shrink-0 text-neutral-300 dark:text-neutral-700 group-hover/row:text-neutral-400 dark:group-hover/row:text-neutral-500 transition-colors cursor-grab"
+                                aria-hidden="true"
+                              />
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onToggleTaskDone(task.id);
+                                }}
+                                aria-label={task.status === 'done' ? '标记为待办' : '标记为完成'}
+                                className={`w-3.5 h-3.5 shrink-0 border flex items-center justify-center transition-colors cursor-pointer ${getCheckboxShapeClass(
+                                  uiStyle
+                                )} ${
+                                  task.status === 'done'
+                                    ? getCheckboxCheckedClass(uiStyle)
+                                    : 'border-neutral-300 dark:border-neutral-600 hover:border-neutral-700 dark:hover:border-neutral-300'
+                                }`}
+                              >
+                                {task.status === 'done' && (
+                                  <Check strokeWidth={2.2} className="w-2.5 h-2.5" />
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onMoveTaskStatus(task.id, nextStatus);
+                                }}
+                                title={`状态：${statusMeta.label}（点击切换）`}
+                                aria-label={`状态：${statusMeta.label}`}
+                                className={`w-5 h-5 shrink-0 rounded-md flex items-center justify-center font-mono text-[10px] transition-colors cursor-pointer ${
+                                  task.status === 'blocked'
+                                    ? isModern
+                                      ? 'bg-[#C44536]/[0.1] dark:bg-[#DC685A]/[0.16] text-[#C44536] dark:text-[#DC685A]'
+                                      : 'bg-[#D93829]/[0.1] dark:bg-[#EB5446]/[0.16] text-[#D93829] dark:text-[#EB5446]'
+                                    : 'text-neutral-400 dark:text-neutral-500 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] hover:text-neutral-800 dark:hover:text-neutral-200'
+                                }`}
+                              >
+                                {statusMeta.symbol}
+                              </button>
+
+                              <span
+                                className={`text-left text-xs leading-snug min-w-0 flex-1 ${
+                                  task.status === 'done'
+                                    ? 'line-through text-neutral-400 dark:text-neutral-500'
+                                    : 'text-neutral-900 dark:text-neutral-100 font-medium'
+                                }`}
+                              >
+                                {task.title}
+                              </span>
+
+                              {subTotal > 0 && (
+                                <span className="font-mono text-[10px] text-neutral-400 dark:text-neutral-500 shrink-0">
+                                  ✓{subDone}/{subTotal}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onSelectTask?.(task.id);
+                                  onOpenEditTask(task);
+                                }}
+                                title="编辑任务"
+                                aria-label="编辑任务"
+                                className="p-1 rounded-md text-neutral-400 hover:text-neutral-900 dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.1] opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer"
+                              >
+                                <Pencil strokeWidth={1.7} className="w-3 h-3" />
+                              </button>
+                              <PriorityIcon
+                                priority={task.priority}
+                                size="xs"
+                                uiStyle={uiStyle}
+                                interactive={Boolean(onCycleTaskPriority)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onCycleTaskPriority?.(task.id);
+                                }}
+                              />
+                              <span
+                                className={`font-mono text-[11px] whitespace-nowrap text-right ${
+                                  task.scheduledDate
+                                    ? 'text-neutral-400 dark:text-neutral-500'
+                                    : 'px-1.5 py-0.5 rounded bg-black/[0.045] dark:bg-white/[0.07] text-[10px] text-neutral-500 dark:text-neutral-400'
+                                }`}
+                              >
+                                {task.scheduledDate
+                                  ? `${formatShortDate(task.scheduledDate)}${
+                                      task.startHour !== undefined
+                                        ? ` ${formatHourSlot(task.startHour)}`
+                                        : ''
+                                    }`
+                                  : '未排期'}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                ) : boardMode === 'board' ? (
                   <div className="grid grid-cols-4 min-w-[540px] min-h-full divide-x divide-black/[0.05] dark:divide-white/[0.06]">
                     {COLUMNS.map((col) => {
                       const colTasks = filteredTasks.filter((t) => t.status === col.status);
@@ -828,8 +1337,14 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
                                 return (
                                   <div
                                     key={task.id}
+                                    data-task-id={task.id}
                                     draggable
                                     onClick={() => onSelectTask?.(task.id)}
+                                    onDoubleClick={(e) => {
+                                      e.stopPropagation();
+                                      onSelectTask?.(task.id);
+                                      onOpenEditTask(task);
+                                    }}
                                     onContextMenu={(e) => {
                                       e.preventDefault();
                                       e.stopPropagation();
@@ -841,9 +1356,15 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
                                         'application/helix-task',
                                         JSON.stringify({ projectId: project.id, taskId: task.id })
                                       );
+                                      if (task.scheduledDate) {
+                                        e.dataTransfer.setData('application/helix-scheduled', '1');
+                                      }
                                       e.dataTransfer.effectAllowed = 'move';
                                     }}
-                                    className={`group/task p-2.5 rounded-xl border transition-all cursor-grab active:cursor-grabbing select-none ${
+                                    title={`${task.title}（单击选中，双击编辑）`}
+                                    className={`group/task p-2.5 rounded-xl border transition-all cursor-pointer active:cursor-grabbing select-none ${
+                                      pulsingTaskId === task.id ? 'locate-task-pulse' : ''
+                                    } ${
                                       isSelectedTask
                                         ? 'bg-black/[0.045] dark:bg-white/[0.08] border-neutral-900/35 dark:border-neutral-200/40 shadow-[0_2px_8px_rgba(0,0,0,0.05)]'
                                         : task.status === 'blocked'
@@ -861,9 +1382,11 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
                                         aria-label={
                                           task.status === 'done' ? '标记为待办' : '标记为完成'
                                         }
-                                        className={`mt-0.5 w-3.5 h-3.5 shrink-0 border rounded-[4px] flex items-center justify-center transition-colors cursor-pointer ${
+                                        className={`mt-0.5 w-3.5 h-3.5 shrink-0 border flex items-center justify-center transition-colors cursor-pointer ${getCheckboxShapeClass(
+                                          uiStyle
+                                        )} ${
                                           task.status === 'done'
-                                            ? 'bg-[#18181A] border-[#18181A] text-white dark:bg-[#F4F4F5] dark:border-[#F4F4F5] dark:text-[#111112]'
+                                            ? getCheckboxCheckedClass(uiStyle)
                                             : 'border-neutral-300 dark:border-neutral-600 hover:border-neutral-700 dark:hover:border-neutral-300'
                                         }`}
                                       >
@@ -872,21 +1395,15 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
                                         )}
                                       </button>
 
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          onSelectTask?.(task.id);
-                                          onOpenEditTask(task);
-                                        }}
-                                        className={`text-left text-xs leading-snug flex-1 min-w-0 cursor-pointer hover:underline underline-offset-2 ${
+                                      <span
+                                        className={`text-left text-xs leading-snug flex-1 min-w-0 ${
                                           task.status === 'done'
                                             ? 'line-through text-neutral-400 dark:text-neutral-500'
                                             : 'text-neutral-900 dark:text-neutral-100 font-medium'
                                         }`}
                                       >
                                         {task.title}
-                                      </button>
+                                      </span>
                                     </div>
 
                                     {task.status === 'blocked' && task.blockerNote && (
@@ -912,20 +1429,34 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
                                             </span>
                                           </>
                                         )}
-                                        {task.priority === 'high' && (
-                                          <>
-                                            <span aria-hidden="true">·</span>
-                                            <span className="font-sans font-medium text-neutral-800 dark:text-neutral-200">
-                                              高优
-                                            </span>
-                                          </>
-                                        )}
+                                        <PriorityIcon
+                                          priority={task.priority}
+                                          size="xs"
+                                          uiStyle={uiStyle}
+                                          interactive={Boolean(onCycleTaskPriority)}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            onCycleTaskPriority?.(task.id);
+                                          }}
+                                        />
                                       </div>
 
                                       <div
                                         className="flex items-center gap-0.5 opacity-0 group-hover/task:opacity-100 focus-within:opacity-100 transition-opacity shrink-0 text-neutral-600 dark:text-neutral-300"
                                         onClick={(e) => e.stopPropagation()}
                                       >
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            onSelectTask?.(task.id);
+                                            onOpenEditTask(task);
+                                          }}
+                                          className="p-0.5 hover:text-neutral-950 dark:hover:text-white cursor-pointer"
+                                          title="编辑任务"
+                                          aria-label="编辑任务"
+                                        >
+                                          <Pencil strokeWidth={1.7} className="w-3 h-3" />
+                                        </button>
                                         {colIdx > 0 && (
                                           <button
                                             type="button"
@@ -977,8 +1508,14 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
                         return (
                           <div
                             key={task.id}
+                            data-task-id={task.id}
                             draggable
                             onClick={() => onSelectTask?.(task.id)}
+                            onDoubleClick={(e) => {
+                              e.stopPropagation();
+                              onSelectTask?.(task.id);
+                              onOpenEditTask(task);
+                            }}
                             onContextMenu={(e) => {
                               e.preventDefault();
                               e.stopPropagation();
@@ -990,9 +1527,15 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
                                 'application/helix-task',
                                 JSON.stringify({ projectId: project.id, taskId: task.id })
                               );
+                              if (task.scheduledDate) {
+                                e.dataTransfer.setData('application/helix-scheduled', '1');
+                              }
                               e.dataTransfer.effectAllowed = 'move';
                             }}
-                            className={`group/row px-2.5 py-2 rounded-lg flex items-center justify-between gap-3 transition-colors cursor-grab active:cursor-grabbing select-none ${
+                            title={`${task.title}（单击选中，双击编辑）`}
+                            className={`group/row px-2.5 py-2 rounded-lg flex items-center justify-between gap-3 transition-colors cursor-pointer active:cursor-grabbing select-none ${
+                              pulsingTaskId === task.id ? 'locate-task-pulse' : ''
+                            } ${
                               isSelectedTask
                                 ? 'bg-black/[0.055] dark:bg-white/[0.09] ring-1 ring-inset ring-black/[0.1] dark:ring-white/[0.14]'
                                 : 'hover:bg-black/[0.03] dark:hover:bg-white/[0.045]'
@@ -1001,7 +1544,7 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
                             <div className="flex items-center gap-2 min-w-0 flex-1">
                               <GripVertical
                                 strokeWidth={1.6}
-                                className="w-3.5 h-3.5 shrink-0 text-neutral-300 dark:text-neutral-700 group-hover/row:text-neutral-400 dark:group-hover/row:text-neutral-500 transition-colors"
+                                className="w-3.5 h-3.5 shrink-0 text-neutral-300 dark:text-neutral-700 group-hover/row:text-neutral-400 dark:group-hover/row:text-neutral-500 transition-colors cursor-grab"
                                 aria-hidden="true"
                               />
                               <button
@@ -1011,9 +1554,11 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
                                   onToggleTaskDone(task.id);
                                 }}
                                 aria-label={task.status === 'done' ? '标记为待办' : '标记为完成'}
-                                className={`w-3.5 h-3.5 shrink-0 border rounded-[4px] flex items-center justify-center transition-colors cursor-pointer ${
+                                className={`w-3.5 h-3.5 shrink-0 border flex items-center justify-center transition-colors cursor-pointer ${getCheckboxShapeClass(
+                                  uiStyle
+                                )} ${
                                   task.status === 'done'
-                                    ? 'bg-[#18181A] border-[#18181A] text-white dark:bg-[#F4F4F5] dark:border-[#F4F4F5] dark:text-[#111112]'
+                                    ? getCheckboxCheckedClass(uiStyle)
                                     : 'border-neutral-300 dark:border-neutral-600 hover:border-neutral-700 dark:hover:border-neutral-300'
                                 }`}
                               >
@@ -1033,21 +1578,15 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
                                 className="shrink-0"
                               />
 
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onSelectTask?.(task.id);
-                                  onOpenEditTask(task);
-                                }}
-                                className={`text-left text-xs truncate cursor-pointer hover:underline underline-offset-2 min-w-0 ${
+                              <span
+                                className={`text-left text-xs truncate min-w-0 ${
                                   task.status === 'done'
                                     ? 'line-through text-neutral-400 dark:text-neutral-500'
                                     : 'text-neutral-900 dark:text-neutral-100 font-medium'
                                 }`}
                               >
                                 {task.title}
-                              </button>
+                              </span>
 
                               {subTotal > 0 && (
                                 <span className="font-mono text-[10px] text-neutral-400 dark:text-neutral-500 shrink-0">
@@ -1056,12 +1595,30 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
                               )}
                             </div>
 
-                            <div className="flex items-center gap-3 text-xs text-neutral-400 dark:text-neutral-500 shrink-0">
-                              {task.priority === 'high' && (
-                                <span className="text-[11px] font-medium text-neutral-800 dark:text-neutral-200 whitespace-nowrap">
-                                  高优
-                                </span>
-                              )}
+                            <div className="flex items-center gap-2 text-xs text-neutral-400 dark:text-neutral-500 shrink-0">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onSelectTask?.(task.id);
+                                  onOpenEditTask(task);
+                                }}
+                                title="编辑任务"
+                                aria-label="编辑任务"
+                                className="p-1 rounded-md text-neutral-400 hover:text-neutral-900 dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.1] opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer"
+                              >
+                                <Pencil strokeWidth={1.7} className="w-3 h-3" />
+                              </button>
+                              <PriorityIcon
+                                priority={task.priority}
+                                size="xs"
+                                uiStyle={uiStyle}
+                                interactive={Boolean(onCycleTaskPriority)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onCycleTaskPriority?.(task.id);
+                                }}
+                              />
                               <span className="hidden xl:inline w-11 text-right truncate">
                                 {task.assignee}
                               </span>
@@ -1077,6 +1634,42 @@ export const ProjectFolio: React.FC<ProjectFolioProps> = ({
                       })
                     )}
                   </div>
+                )}
+              </div>
+
+              {/* Dedicated Strictly Left-Aligned, Full-Width Quick-Add Footer */}
+              <div
+                className={`border-t border-black/[0.06] dark:border-white/[0.07] bg-[#FAFAFB] dark:bg-[#151517] flex items-center gap-2 shrink-0 ${
+                  schedulingMode ? 'px-3 py-1.5' : 'px-3.5 py-2'
+                }`}
+              >
+                <form
+                  onSubmit={handleQuickAddSubmit}
+                  className="flex-1 flex items-center gap-1.5 min-w-0"
+                >
+                  <Plus
+                    strokeWidth={1.75}
+                    className="w-3.5 h-3.5 text-neutral-400 dark:text-neutral-500 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="text"
+                    value={quickTitle}
+                    onChange={(e) => setQuickTitle(e.target.value)}
+                    placeholder="快速新增任务，回车提交…"
+                    className="w-full min-w-0 py-0.5 text-xs bg-transparent text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 dark:placeholder:text-neutral-500 focus:outline-none"
+                  />
+                </form>
+                {!schedulingMode && (
+                  <button
+                    type="button"
+                    onClick={onOpenNewTask}
+                    title="打开完整任务编辑弹窗"
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-black/[0.05] dark:bg-white/[0.08] text-neutral-700 dark:text-neutral-200 hover:bg-black/[0.09] dark:hover:bg-white/[0.14] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Plus strokeWidth={1.8} className="w-3 h-3" />
+                    新增
+                  </button>
                 )}
               </div>
             </div>

@@ -192,7 +192,7 @@ export function ArchivalSelect<T extends string>({
               width: `${menuPos.width}px`,
               maxHeight: `${menuPos.maxHeight}px`,
             }}
-            className="archival-popover z-[100] overflow-y-auto p-1 bg-white/95 dark:bg-[#1C1C1E]/95 backdrop-blur-md border border-black/[0.08] dark:border-white/[0.1] rounded-xl shadow-[0_12px_32px_-8px_rgba(0,0,0,0.14)] dark:shadow-[0_16px_36px_-8px_rgba(0,0,0,0.55)] select-none"
+            className="archival-popover helix-popover-surface z-[100] overflow-y-auto p-1 select-none"
           >
             {options.map((opt, idx) => {
               const isSelected = opt.value === value;
@@ -377,7 +377,7 @@ export const ArchivalDatePicker: React.FC<ArchivalDatePickerProps> = ({
             ref={popRef}
             onClick={(e) => e.stopPropagation()}
             style={{ position: 'fixed', top: `${pos.top}px`, left: `${pos.left}px`, width: '264px' }}
-            className="archival-popover z-[110] p-3.5 bg-white/95 dark:bg-[#1C1C1E]/95 backdrop-blur-md border border-black/[0.08] dark:border-white/[0.1] rounded-2xl shadow-[0_16px_40px_-10px_rgba(0,0,0,0.14)] dark:shadow-[0_20px_44px_-10px_rgba(0,0,0,0.6)] text-neutral-900 dark:text-neutral-100 select-none"
+            className="archival-popover helix-popover-surface z-[110] p-3.5 text-neutral-900 dark:text-neutral-100 select-none"
           >
             {/* Month Header */}
             <div className="flex items-center justify-between mb-3">
@@ -553,7 +553,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ x, y, title, items, on
       onClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
       style={{ position: 'fixed', left: `${coords.left}px`, top: `${coords.top}px` }}
-      className="archival-popover z-[120] min-w-[204px] p-1 bg-white/95 dark:bg-[#1C1C1E]/95 backdrop-blur-md border border-black/[0.08] dark:border-white/[0.1] rounded-xl shadow-[0_14px_36px_-8px_rgba(0,0,0,0.16)] dark:shadow-[0_18px_42px_-8px_rgba(0,0,0,0.65)] text-neutral-900 dark:text-neutral-100 select-none"
+      className="archival-popover helix-popover-surface z-[120] min-w-[204px] p-1 text-neutral-900 dark:text-neutral-100 select-none"
     >
       {title && (
         <div className="px-2.5 py-1.5 mb-0.5 border-b border-black/[0.06] dark:border-white/[0.07] text-[11px] font-mono text-neutral-400 dark:text-neutral-500 truncate max-w-[240px]">
