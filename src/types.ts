@@ -20,6 +20,8 @@ export interface Task {
   blockerNote?: string;
   notes?: string;
   subtasks?: Subtask[];
+  /** Minutes before startHour to alert: undefined = default, -1 = off, 0 = on time, 15/30/60 = lead minutes */
+  reminderMinutesBefore?: number;
 }
 
 export interface ProjectMilestone {
@@ -116,3 +118,49 @@ export interface ToastNotice {
   message: string;
   canUndo?: boolean;
 }
+
+export type ReminderKind = 'task' | 'milestone' | 'digest' | 'overdue' | 'test';
+
+export interface ReminderPreferences {
+  enabled: boolean;
+  desktopNotifications: boolean;
+  defaultLeadMinutes: number; // 0 | 5 | 15 | 30 | 60
+  milestoneAlert: boolean;
+  morningDigest: boolean;
+  morningHour: number; // 7..11
+  soundEnabled: boolean;
+  dndEnabled: boolean;
+  dndStartHour: number; // 0..23
+  dndEndHour: number; // 0..23
+}
+
+export interface ActiveReminderPopup {
+  id: string;
+  dedupeKey: string;
+  kind: ReminderKind;
+  projectId?: string;
+  projectCode?: string;
+  projectName?: string;
+  taskId?: string;
+  title: string;
+  subtitle?: string;
+  timeLabel: string; // e.g., "14:00 · 15分钟后" or "明天截止"
+  urgent?: boolean;
+  firedAt: number;
+  subtaskProgress?: string; // e.g., "2/4"
+}
+
+export interface UpcomingReminderItem {
+  id: string;
+  kind: 'task' | 'milestone';
+  projectId: string;
+  projectCode: string;
+  projectName: string;
+  taskId?: string;
+  title: string;
+  triggerTimeLabel: string; // HH:MM or date
+  eventTimeLabel: string;
+  triggerTimestamp: number;
+  urgent?: boolean;
+}
+

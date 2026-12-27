@@ -1,6 +1,6 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { Check, Copy, Download, History, Link2, RotateCcw, Upload, X } from 'lucide-react';
-import { AppSettings, Project, ThemeMode, UiStyle } from '../types';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Bell, Check, Copy, Download, History, Link2, Monitor, RotateCcw, Upload, X } from 'lucide-react';
+import { AppSettings, Project, ReminderPreferences, ThemeMode, UiStyle } from '../types';
 import {
   SafetySnapshot,
   getLocalStorageMetrics,
@@ -12,6 +12,11 @@ import {
   getNanoFileBridgeConfig,
   saveNanoFileBridgeConfig,
 } from '../utils/nanoFileBridge';
+import {
+  getNotificationPermissionState,
+  requestDesktopNotificationPermission,
+} from '../utils/reminders';
+import { DesktopAppInfo, getDesktopBridge } from '../utils/desktopBridge';
 import {
   getModalHeaderClass,
   getModalSurfaceClass,
@@ -25,6 +30,9 @@ interface SettingsModalProps {
   projects: Project[];
   cloudAccount: CloudAccountProps;
   safetySnapshot: SafetySnapshot | null;
+  reminderPrefs: ReminderPreferences;
+  onUpdateReminderPrefs: (next: ReminderPreferences) => void;
+  onTestReminderPopup: () => void;
   onUpdateSettings: (next: AppSettings) => void;
   onImportProjects: (imported: Project[], mode: 'merge' | 'replace') => void;
   onRestoreSafetySnapshot: () => void;
@@ -77,6 +85,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   projects,
   cloudAccount,
   safetySnapshot,
+  reminderPrefs,
+  onUpdateReminderPrefs,
+  onTestReminderPopup,
   onUpdateSettings,
   onImportProjects,
   onRestoreSafetySnapshot,
@@ -86,13 +97,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [confirmReset, setConfirmReset] = useState(false);
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
+  const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>(() =>
+    getNotificationPermissionState()
+  );
   const [bridgeUrl, setBridgeUrl] = useState(() => getNanoFileBridgeConfig().baseUrl);
   const [bridgeFeedback, setBridgeFeedback] = useState<string | null>(null);
   const [bridgeTesting, setBridgeTesting] = useState(false);
   const [protocolCopied, setProtocolCopied] = useState(false);
+  const [desktopInfo, setDesktopInfo] = useState<DesktopAppInfo | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const activeUiStyle: UiStyle = settings.uiStyle ?? 'macos';
   const storageMetrics = useMemo(() => getLocalStorageMetrics(), [projects]);
+
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+    let active = true;
+    void bridge
+      .getDesktopInfo()
+      .then((info) => {
+        if (active) setDesktopInfo(info);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleTestNanoFileBridge = async () => {
     const saved = saveNanoFileBridgeConfig({ baseUrl: bridgeUrl });
@@ -105,7 +135,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setBridgeFeedback(
           `已连接 ${health.app || '清匣'}${health.appVersion ? ` v${health.appVersion}` : ''}${
             health.deviceName ? ` · ${health.deviceName}` : ''
-          }`
+          }${health.lanTransferUrl ? ` · 局域网快传 ${health.lanTransferUrl}` : ''}`
         );
       } else {
         setBridgeFeedback('未检测到本地清匣服务（可先复制下方协议交给清匣实现）');
@@ -474,6 +504,220 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
+          {/* Desktop Reminder Preferences */}
+          <div>
+            <div className="text-[11px] font-medium text-neutral-400 dark:text-neutral-500 mb-2 px-0.5">
+              桌面待办弹窗提醒
+            </div>
+            <div className="rounded-xl bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.07] divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+              {/* Master Toggle + OS Notification Permission + Preview */}
+              <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+                <div>
+                  <div className="text-xs font-medium inline-flex items-center gap-1.5">
+                    <Bell strokeWidth={1.7} className="w-3.5 h-3.5 text-neutral-500" />
+                    系统桌面弹窗与页内待办浮卡
+                  </div>
+                  <div className="text-[11px] text-neutral-400 dark:text-neutral-500 mt-0.5">
+                    {notifPerm === 'granted'
+                      ? '已获浏览器系统通知授权 · 全屏画图时也可弹出'
+                      : notifPerm === 'denied'
+                      ? '系统通知被浏览器拦截（页内浮卡仍照常弹出）'
+                      : '授权后可在系统右上角/右下角直接弹出桌面提醒'}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {notifPerm === 'default' && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await requestDesktopNotificationPermission();
+                        setNotifPerm(res);
+                        if (res === 'granted') {
+                          onUpdateReminderPrefs({
+                            ...reminderPrefs,
+                            enabled: true,
+                            desktopNotifications: true,
+                          });
+                        }
+                      }}
+                      className={`px-2.5 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap ${getPrimaryBtnClass(
+                        activeUiStyle
+                      )}`}
+                    >
+                      授权桌面通知
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onTestReminderPopup}
+                    className="px-2.5 py-1 text-[11px] bg-black/[0.045] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.13] rounded-lg cursor-pointer transition-colors whitespace-nowrap"
+                  >
+                    预览弹窗
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateReminderPrefs({
+                        ...reminderPrefs,
+                        enabled: !reminderPrefs.enabled,
+                      })
+                    }
+                    className={`px-2.5 py-1 text-[11px] rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                      reminderPrefs.enabled
+                        ? 'bg-[#1C1C1E] text-white dark:bg-[#F2F2F4] dark:text-[#161617] font-medium'
+                        : 'bg-black/[0.045] dark:bg-white/[0.08] text-neutral-500'
+                    }`}
+                  >
+                    {reminderPrefs.enabled ? '已开启' : '已关闭'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Default Lead Time */}
+              <div className="px-4 py-3 flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-medium">日程默认提前提醒</div>
+                  <div className="text-[11px] text-neutral-400 dark:text-neutral-500 mt-0.5">
+                    带时刻的任务将在开始前弹出待办浮卡（单条任务可单独覆盖）
+                  </div>
+                </div>
+                <div className="inline-flex p-0.5 bg-black/[0.045] dark:bg-white/[0.07] rounded-lg shrink-0">
+                  {[
+                    { val: 0, label: '准点' },
+                    { val: 5, label: '5分' },
+                    { val: 15, label: '15分' },
+                    { val: 30, label: '30分' },
+                    { val: 60, label: '1时' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.val}
+                      type="button"
+                      onClick={() =>
+                        onUpdateReminderPrefs({ ...reminderPrefs, defaultLeadMinutes: opt.val })
+                      }
+                      className={`px-2 py-1 text-[11px] rounded-md transition-all cursor-pointer whitespace-nowrap tabular-nums ${
+                        reminderPrefs.defaultLeadMinutes === opt.val
+                          ? 'bg-white dark:bg-[#2A2A2D] text-neutral-950 dark:text-white font-medium shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                          : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Toggles: Milestone, Morning Digest, Sound, DND */}
+              <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { key: 'milestoneAlert', label: '节点倒计时' },
+                      { key: 'morningDigest', label: '晨间简报' },
+                      { key: 'soundEnabled', label: '轻柔提示音' },
+                      { key: 'dndEnabled', label: '临时勿扰' },
+                    ] as const
+                  ).map((item) => {
+                    const active = reminderPrefs[item.key];
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() =>
+                          onUpdateReminderPrefs({
+                            ...reminderPrefs,
+                            [item.key]: !active,
+                          })
+                        }
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] transition-colors cursor-pointer whitespace-nowrap ${
+                          active
+                            ? 'bg-[#1C1C1E] border-[#1C1C1E] text-white dark:bg-[#F2F2F4] dark:border-[#F2F2F4] dark:text-[#161617] font-medium'
+                            : 'bg-transparent border-black/[0.09] dark:border-white/[0.11] text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <span className="font-mono tabular-nums text-[10.5px] text-neutral-400 dark:text-neutral-500">
+                  夜间静默 {String(reminderPrefs.dndStartHour).padStart(2, '0')}:00–
+                  {String(reminderPrefs.dndEndHour).padStart(2, '0')}:00
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Native Desktop App Controls (only visible inside installed Electron desktop app) */}
+          {desktopInfo && (
+            <div>
+              <div className="text-[11px] font-medium text-neutral-400 dark:text-neutral-500 mb-2 px-0.5 flex items-center justify-between">
+                <span>桌面客户端运行</span>
+                <span className="font-mono text-[10px]">
+                  v{desktopInfo.version} · {desktopInfo.platform === 'darwin' ? 'macOS' : 'Windows'}
+                </span>
+              </div>
+              <div className="rounded-xl bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.07] divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+                <div className="px-4 py-3 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-medium inline-flex items-center gap-1.5">
+                      <Monitor strokeWidth={1.7} className="w-3.5 h-3.5 text-neutral-500" />
+                      关闭主窗口时最小化到托盘
+                    </div>
+                    <div className="text-[11px] text-neutral-400 dark:text-neutral-500 mt-0.5">
+                      保持后台静默运行，关掉主界面也能准点弹出系统级待办浮卡
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const bridge = getDesktopBridge();
+                      if (!bridge) return;
+                      const updated = await bridge.setDesktopPrefs({
+                        closeToTray: !desktopInfo.closeToTray,
+                      });
+                      setDesktopInfo((prev) => (prev ? { ...prev, ...updated } : prev));
+                    }}
+                    className={`px-2.5 py-1 text-[11px] rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      desktopInfo.closeToTray
+                        ? 'bg-[#1C1C1E] text-white dark:bg-[#F2F2F4] dark:text-[#161617] font-medium'
+                        : 'bg-black/[0.045] dark:bg-white/[0.08] text-neutral-500'
+                    }`}
+                  >
+                    {desktopInfo.closeToTray ? '已开启' : '已关闭'}
+                  </button>
+                </div>
+
+                <div className="px-4 py-3 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-medium">开机自动启动</div>
+                    <div className="text-[11px] text-neutral-400 dark:text-neutral-500 mt-0.5">
+                      登录系统后自动在托盘待命，自动播报晨间简报与临近节点
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const bridge = getDesktopBridge();
+                      if (!bridge) return;
+                      const updated = await bridge.setDesktopPrefs({
+                        openAtLogin: !desktopInfo.openAtLogin,
+                      });
+                      setDesktopInfo((prev) => (prev ? { ...prev, ...updated } : prev));
+                    }}
+                    className={`px-2.5 py-1 text-[11px] rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      desktopInfo.openAtLogin
+                        ? 'bg-[#1C1C1E] text-white dark:bg-[#F2F2F4] dark:text-[#161617] font-medium'
+                        : 'bg-black/[0.045] dark:bg-white/[0.08] text-neutral-500'
+                    }`}
+                  >
+                    {desktopInfo.openAtLogin ? '已开启' : '已关闭'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Cloud Sync, Install & Backup Group */}
           <div>
             <div className="text-[11px] font-medium text-neutral-400 dark:text-neutral-500 mb-2 px-0.5">
@@ -481,7 +725,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
             <div className="rounded-xl bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.07] divide-y divide-black/[0.05] dark:divide-white/[0.06]">
               <CloudAccountControl {...cloudAccount} uiStyle={activeUiStyle} variant="settings" />
-              <PWAInstallControl uiStyle={activeUiStyle} variant="settings" />
+              {!desktopInfo && <PWAInstallControl uiStyle={activeUiStyle} variant="settings" />}
               <div className="px-4 py-3 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>

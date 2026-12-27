@@ -1,0 +1,55 @@
+appId: com.helix.workspace
+productName: Helix
+copyright: Copyright © 2026 Helix Workspace
+
+directories:
+  output: release
+
+asar: true
+
+files:
+  - dist/**/*
+  - electron/**/*
+  - public/pwa-512x512.png
+  - package.json
+
+win:
+  icon: public/pwa-512x512.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  artifactName: Helix-${version}-win-${arch}-${target}.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Helix
+  uninstallDisplayName: Helix 工作区
+
+mac:
+  icon: public/pwa-512x512.png
+  category: public.app-category.productivity
+  identity: null
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+  artifactName: Helix-${version}-mac-${arch}.${ext}
+
+dmg:
+  title: Helix 安装镜像
+  contents:
+    - x: 130
+      y: 220
+    - x: 410
+      y: 220
+      type: link
+      path: /Applications

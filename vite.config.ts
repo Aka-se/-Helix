@@ -80,7 +80,9 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          // vite-plugin-pwa dev SW registration relies on import.meta.hot.send(),
+          // which throws SendBeforeConnectError in Vite 8 when HMR is disabled.
+          enabled: process.env.DISABLE_HMR !== 'true',
           type: 'module',
         },
       }),

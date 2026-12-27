@@ -117,6 +117,15 @@ function sanitizeTask(raw: Task, idx: number): Task {
   if (Array.isArray(raw.subtasks) && raw.subtasks.length > 0) {
     clean.subtasks = sanitizeSubtasks(raw.subtasks);
   }
+  if (
+    typeof raw.reminderMinutesBefore === 'number' &&
+    Number.isFinite(raw.reminderMinutesBefore)
+  ) {
+    const val = Math.round(raw.reminderMinutesBefore);
+    if (val === -1 || (val >= 0 && val <= 1440)) {
+      clean.reminderMinutesBefore = val;
+    }
+  }
 
   return clean;
 }

@@ -59,6 +59,16 @@ const DURATION_OPTIONS: SelectOption<string>[] = [
   { value: '6', label: '6.0 小时' },
 ];
 
+const REMINDER_OPTIONS: SelectOption<string>[] = [
+  { value: 'default', label: '跟随全局默认' },
+  { value: '0', label: '准点提醒' },
+  { value: '5', label: '提前 5 分钟' },
+  { value: '15', label: '提前 15 分钟' },
+  { value: '30', label: '提前 30 分钟' },
+  { value: '60', label: '提前 1 小时' },
+  { value: '-1', label: '关闭此项提醒' },
+];
+
 const INPUT_CLASS =
   'w-full px-3 py-2 text-xs bg-black/[0.035] dark:bg-white/[0.05] border border-transparent hover:bg-black/[0.05] dark:hover:bg-white/[0.07] focus:bg-white dark:focus:bg-[#202022] focus:border-black/20 dark:focus:border-white/20 rounded-lg focus:outline-none transition-all';
 
@@ -89,6 +99,9 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
       : ''
   );
   const [durationHours, setDurationHours] = useState(String(task?.durationHours ?? 1));
+  const [reminderStr, setReminderStr] = useState(
+    task?.reminderMinutesBefore !== undefined ? String(task.reminderMinutesBefore) : 'default'
+  );
   const [assignee, setAssignee] = useState(
     task?.assignee ?? projects.find((p) => p.id === initialProjectId)?.owner ?? '林澈'
   );
@@ -114,6 +127,8 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
     if (!trimmed) return;
     const parsedHour = scheduledDate && startHourStr !== '' ? Number(startHourStr) : undefined;
     const parsedDuration = Math.max(0.5, Number(durationHours) || 1);
+    const parsedReminder =
+      reminderStr === 'default' ? undefined : Number(reminderStr);
     onSave(
       {
         title: trimmed,
@@ -126,6 +141,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
         blockerNote: status === 'blocked' ? blockerNote.trim() : blockerNote.trim() || undefined,
         notes: notes.trim() || undefined,
         subtasks: subtasks.length > 0 ? subtasks : undefined,
+        reminderMinutesBefore: parsedHour !== undefined ? parsedReminder : undefined,
       },
       task?.id,
       chosenProjectId || undefined
@@ -346,6 +362,23 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
                 />
               </div>
             </div>
+
+            {/* Per-Task Desktop Reminder Offset */}
+            {scheduledDate && startHourStr !== '' && (
+              <div className="flex items-center justify-between gap-3 pt-0.5">
+                <label className="text-[11px] font-medium text-neutral-400 dark:text-neutral-500 select-none whitespace-nowrap">
+                  桌面弹窗提醒
+                </label>
+                <div className="w-44">
+                  <ArchivalSelect
+                    value={reminderStr}
+                    options={REMINDER_OPTIONS}
+                    onChange={setReminderStr}
+                    ariaLabel="任务桌面提醒时机"
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Blocker Note */}
             {status === 'blocked' && (

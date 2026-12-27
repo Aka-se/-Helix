@@ -10,11 +10,12 @@ import {
   Settings,
   Undo2,
 } from 'lucide-react';
-import { Project, Task, TaskStatus, UiStyle } from '../types';
+import { Project, ReminderPreferences, Task, TaskStatus, UiStyle, UpcomingReminderItem } from '../types';
 import { getPrimaryBtnClass } from '../utils/themeStyles';
 import { CloudAccountControl, CloudAccountProps } from './CloudAccountControl';
 import { FolioVisualState, ProjectFolio } from './ProjectFolio';
 import { PWAInstallControl } from './PWAInstallControl';
+import { ReminderCenterPopover } from './ReminderCenterPopover';
 
 type LeftProjectFilter = 'all' | 'blocked' | 'in_progress' | 'unscheduled';
 
@@ -34,6 +35,13 @@ interface LeftWorkspaceProps {
   canUndo: boolean;
   cloudAccount?: CloudAccountProps;
   activeBlueprintProjectId?: string | null;
+  reminderPrefs?: ReminderPreferences;
+  upcomingReminders?: UpcomingReminderItem[];
+  activeReminderCount?: number;
+  onUpdateReminderPrefs?: (next: ReminderPreferences) => void;
+  onTriggerTestReminder?: () => void;
+  onLocateUpcomingReminder?: (item: UpcomingReminderItem) => void;
+  onNotify?: (msg: string) => void;
   onOpenProjectBlueprint?: (projectId: string) => void;
   onUndo: () => void;
   onToggleBacklogTray?: () => void;
@@ -94,6 +102,13 @@ export const LeftWorkspace: React.FC<LeftWorkspaceProps> = ({
   canUndo,
   cloudAccount,
   activeBlueprintProjectId = null,
+  reminderPrefs,
+  upcomingReminders = [],
+  activeReminderCount = 0,
+  onUpdateReminderPrefs,
+  onTriggerTestReminder,
+  onLocateUpcomingReminder,
+  onNotify,
   onOpenProjectBlueprint,
   onUndo,
   onToggleBacklogTray,
@@ -503,14 +518,26 @@ export const LeftWorkspace: React.FC<LeftWorkspaceProps> = ({
               onOpenSettings={onOpenSettings}
             />
           )}
-          {isCompactLayout && cloudAccount && (
-            <CloudAccountControl
-              {...cloudAccount}
-              uiStyle={uiStyle}
-              variant="compact"
-              onOpenSettings={onOpenSettings}
-            />
-          )}
+          {isCompactLayout &&
+            reminderPrefs &&
+            onUpdateReminderPrefs &&
+            onTriggerTestReminder &&
+            onLocateUpcomingReminder &&
+            onNotify && (
+              <ReminderCenterPopover
+                prefs={reminderPrefs}
+                upcoming={upcomingReminders}
+                activePopupCount={activeReminderCount}
+                uiStyle={uiStyle}
+                placement="down"
+                compactButton
+                onUpdatePrefs={onUpdateReminderPrefs}
+                onTriggerTestPopup={onTriggerTestReminder}
+                onLocateUpcoming={onLocateUpcomingReminder}
+                onOpenSettings={onOpenSettings}
+                onNotify={onNotify}
+              />
+            )}
           {isCompactLayout && <PWAInstallControl uiStyle={uiStyle} variant="compact" />}
           <button
             type="button"
@@ -835,14 +862,24 @@ export const LeftWorkspace: React.FC<LeftWorkspaceProps> = ({
                 onOpenSettings={onOpenSettings}
               />
             )}
-            {cloudAccount && (
-              <CloudAccountControl
-                {...cloudAccount}
-                uiStyle={uiStyle}
-                variant="compact"
-                onOpenSettings={onOpenSettings}
-              />
-            )}
+            {reminderPrefs &&
+              onUpdateReminderPrefs &&
+              onTriggerTestReminder &&
+              onLocateUpcomingReminder &&
+              onNotify && (
+                <ReminderCenterPopover
+                  prefs={reminderPrefs}
+                  upcoming={upcomingReminders}
+                  activePopupCount={activeReminderCount}
+                  uiStyle={uiStyle}
+                  placement="up"
+                  onUpdatePrefs={onUpdateReminderPrefs}
+                  onTriggerTestPopup={onTriggerTestReminder}
+                  onLocateUpcoming={onLocateUpcomingReminder}
+                  onOpenSettings={onOpenSettings}
+                  onNotify={onNotify}
+                />
+              )}
             <PWAInstallControl uiStyle={uiStyle} variant="compact" />
             <button
               type="button"

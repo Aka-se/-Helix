@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline';"
+    />
+    <title>Helix 桌面提醒</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        overflow: hidden;
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+        -webkit-font-smoothing: antialiased;
+        user-select: none;
+      }
+
+      #root {
+        width: 100%;
+        height: 100%;
+        padding: 8px;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        gap: 10px;
+      }
+
+      .card {
+        position: relative;
+        overflow: hidden;
+        border: 1px solid rgba(0, 0, 0, 0.12);
+        background: rgba(255, 255, 255, 0.96);
+        color: #171717;
+        border-radius: 14px;
+        box-shadow: 0 18px 40px -14px rgba(0, 0, 0, 0.28);
+        backdrop-filter: blur(18px);
+        animation: popIn 180ms cubic-bezier(0.16, 1, 0.3, 1);
+      }
+
+      @keyframes popIn {
+        from {
+          opacity: 0;
+          transform: translateY(10px) scale(0.985);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0) scale(1);
+        }
+      }
+
+      body.dark .card {
+        background: rgba(30, 30, 33, 0.96);
+        border-color: rgba(255, 255, 255, 0.14);
+        color: #f4f4f5;
+        box-shadow: 0 22px 46px -14px rgba(0, 0, 0, 0.72);
+      }
+
+      body.style-helix .card {
+        border-radius: 6px;
+        background: #ffffff;
+        border-color: rgba(0, 0, 0, 0.22);
+      }
+
+      body.dark.style-helix .card {
+        background: #1a1a1d;
+        border-color: rgba(255, 255, 255, 0.2);
+      }
+
+      body.style-instrument .card {
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.92);
+        border-color: rgba(0, 0, 0, 0.1);
+      }
+
+      body.dark.style-instrument .card {
+        background: rgba(28, 28, 32, 0.92);
+        border-color: rgba(255, 255, 255, 0.16);
+      }
+
+      .accent-bar {
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 3px;
+        background: #1c1c1e;
+      }
+
+      body.dark .accent-bar {
+        background: #f2f2f4;
+      }
+
+      .card.urgent .accent-bar {
+        background: #c44536;
+      }
+
+      body.dark .card.urgent .accent-bar {
+        background: #dc685a;
+      }
+
+      body.style-helix .card.urgent .accent-bar {
+        background: #d93829;
+      }
+
+      .meta-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 9px 12px 7px 14px;
+        border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+        font-size: 10.5px;
+      }
+
+      body.dark .meta-row {
+        border-bottom-color: rgba(255, 255, 255, 0.07);
+      }
+
+      .meta-left {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        color: #737373;
+      }
+
+      body.dark .meta-left {
+        color: #a3a3a3;
+      }
+
+      .kind-tag {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 9.5px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        color: #525252;
+        flex-shrink: 0;
+      }
+
+      body.dark .kind-tag {
+        color: #d4d4d8;
+      }
+
+      .card.urgent .kind-tag {
+        color: #c44536;
+      }
+
+      body.dark .card.urgent .kind-tag {
+        color: #dc685a;
+      }
+
+      .proj-text {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .meta-right {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+
+      .time-label {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-variant-numeric: tabular-nums;
+        font-size: 10px;
+        color: #737373;
+      }
+
+      body.dark .time-label {
+        color: #a3a3a3;
+      }
+
+      .close-btn {
+        border: none;
+        background: transparent;
+        color: #737373;
+        width: 20px;
+        height: 20px;
+        border-radius: 6px;
+        cursor: pointer;
+        font-size: 14px;
+        line-height: 1;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .close-btn:hover {
+        background: rgba(0, 0, 0, 0.06);
+        color: #171717;
+      }
+
+      body.dark .close-btn:hover {
+        background: rgba(255, 255, 255, 0.1);
+        color: #ffffff;
+      }
+
+      .body-row {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 11px 12px 10px 14px;
+      }
+
+      .todo-check {
+        width: 17px;
+        height: 17px;
+        margin-top: 1px;
+        flex-shrink: 0;
+        border-radius: 5px;
+        border: 1.5px solid #a3a3a3;
+        background: transparent;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: transparent;
+        font-size: 11px;
+        transition: all 120ms ease;
+      }
+
+      body.style-helix .todo-check {
+        border-radius: 2px;
+      }
+
+      .todo-check:hover {
+        border-color: #171717;
+        color: #737373;
+      }
+
+      body.dark .todo-check:hover {
+        border-color: #f4f4f5;
+        color: #d4d4d8;
+      }
+
+      .content {
+        min-width: 0;
+        flex: 1;
+      }
+
+      .title {
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 1.38;
+        word-break: break-word;
+      }
+
+      .subtitle {
+        margin-top: 3px;
+        font-size: 11px;
+        color: #737373;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      body.dark .subtitle {
+        color: #a3a3a3;
+      }
+
+      .actions-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        padding: 7px 12px 8px 14px;
+        border-top: 1px solid rgba(0, 0, 0, 0.05);
+        background: rgba(0, 0, 0, 0.018);
+      }
+
+      body.dark .actions-row {
+        border-top-color: rgba(255, 255, 255, 0.06);
+        background: rgba(255, 255, 255, 0.025);
+      }
+
+      .snooze-group {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .btn {
+        border: none;
+        background: transparent;
+        color: #525252;
+        font-size: 10.5px;
+        padding: 3px 7px;
+        border-radius: 6px;
+        cursor: pointer;
+        transition: background-color 120ms ease, color 120ms ease;
+      }
+
+      body.dark .btn {
+        color: #a3a3a3;
+      }
+
+      .btn:hover {
+        background: rgba(0, 0, 0, 0.06);
+        color: #171717;
+      }
+
+      body.dark .btn:hover {
+        background: rgba(255, 255, 255, 0.1);
+        color: #ffffff;
+      }
+
+      .btn-locate {
+        font-weight: 500;
+        color: #171717;
+        background: rgba(0, 0, 0, 0.05);
+      }
+
+      body.dark .btn-locate {
+        color: #f4f4f5;
+        background: rgba(255, 255, 255, 0.09);
+      }
+
+      .overflow-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 7px 12px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.94);
+        border: 1px solid rgba(0, 0, 0, 0.1);
+        font-size: 11px;
+        color: #525252;
+        box-shadow: 0 10px 24px -10px rgba(0, 0, 0, 0.22);
+      }
+
+      body.dark .overflow-bar {
+        background: rgba(30, 30, 33, 0.94);
+        border-color: rgba(255, 255, 255, 0.14);
+        color: #d4d4d8;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root" role="region" aria-label="Helix 桌面待办提醒"></div>
+    <script>
+      const rootEl = document.getElementById('root');
+
+      function kindLabel(kind) {
+        if (kind === 'milestone') return '关键节点';
+        if (kind === 'digest') return '晨间简报';
+        if (kind === 'overdue') return '延期未完';
+        if (kind === 'test') return '桌面预览';
+        return '待办提醒';
+      }
+
+      function render(state) {
+        const popups = Array.isArray(state && state.popups) ? state.popups : [];
+        const theme = (state && state.theme) || { uiStyle: 'macos', isDark: false };
+
+        document.body.className =
+          (theme.isDark ? 'dark ' : '') + 'style-' + (theme.uiStyle || 'macos');
+
+        rootEl.textContent = '';
+
+        const visible = popups.slice(0, 3);
+        const hiddenCount = Math.max(0, popups.length - visible.length);
+
+        if (hiddenCount > 0) {
+          const bar = document.createElement('div');
+          bar.className = 'overflow-bar';
+
+          const info = document.createElement('span');
+          info.textContent = '另有 ' + hiddenCount + ' 条待处理提醒';
+
+          const clearBtn = document.createElement('button');
+          clearBtn.type = 'button';
+          clearBtn.className = 'btn';
+          clearBtn.textContent = '全部收起';
+          clearBtn.addEventListener('click', () => {
+            window.helixReminderHost.dispatchAction({ action: 'dismissAll' });
+          });
+
+          bar.appendChild(info);
+          bar.appendChild(clearBtn);
+          rootEl.appendChild(bar);
+        }
+
+        visible.forEach((popup) => {
+          const card = document.createElement('div');
+          card.className = 'card' + (popup.urgent ? ' urgent' : '');
+
+          const bar = document.createElement('div');
+          bar.className = 'accent-bar';
+          card.appendChild(bar);
+
+          // Header meta strip
+          const metaRow = document.createElement('div');
+          metaRow.className = 'meta-row';
+
+          const metaLeft = document.createElement('div');
+          metaLeft.className = 'meta-left';
+
+          const kTag = document.createElement('span');
+          kTag.className = 'kind-tag';
+          kTag.textContent = kindLabel(popup.kind);
+          metaLeft.appendChild(kTag);
+
+          if (popup.projectName) {
+            const pText = document.createElement('span');
+            pText.className = 'proj-text';
+            pText.textContent =
+              (popup.projectCode ? popup.projectCode + ' · ' : '') + popup.projectName;
+            metaLeft.appendChild(pText);
+          }
+
+          const metaRight = document.createElement('div');
+          metaRight.className = 'meta-right';
+
+          if (popup.timeLabel) {
+            const tLabel = document.createElement('span');
+            tLabel.className = 'time-label';
+            tLabel.textContent = popup.timeLabel;
+            metaRight.appendChild(tLabel);
+          }
+
+          const closeBtn = document.createElement('button');
+          closeBtn.type = 'button';
+          closeBtn.className = 'close-btn';
+          closeBtn.setAttribute('aria-label', '关闭提醒');
+          closeBtn.textContent = '×';
+          closeBtn.addEventListener('click', () => {
+            window.helixReminderHost.dispatchAction({
+              action: 'dismiss',
+              popupId: popup.id,
+            });
+          });
+          metaRight.appendChild(closeBtn);
+
+          metaRow.appendChild(metaLeft);
+          metaRow.appendChild(metaRight);
+          card.appendChild(metaRow);
+
+          // Body todo row
+          const bodyRow = document.createElement('div');
+          bodyRow.className = 'body-row';
+
+          if (popup.taskId || popup.kind === 'test') {
+            const checkBtn = document.createElement('button');
+            checkBtn.type = 'button';
+            checkBtn.className = 'todo-check';
+            checkBtn.title = '直接勾选完成此待办';
+            checkBtn.textContent = '✓';
+            checkBtn.addEventListener('click', () => {
+              window.helixReminderHost.dispatchAction({
+                action: 'complete',
+                popupId: popup.id,
+              });
+            });
+            bodyRow.appendChild(checkBtn);
+          }
+
+          const content = document.createElement('div');
+          content.className = 'content';
+
+          const titleEl = document.createElement('div');
+          titleEl.className = 'title';
+          titleEl.textContent = popup.title;
+          content.appendChild(titleEl);
+
+          if (popup.subtitle || popup.subtaskProgress) {
+            const subEl = document.createElement('div');
+            subEl.className = 'subtitle';
+            const parts = [];
+            if (popup.subtitle) parts.push(popup.subtitle);
+            if (popup.subtaskProgress) parts.push('子步骤 ' + popup.subtaskProgress);
+            subEl.textContent = parts.join(' · ');
+            content.appendChild(subEl);
+          }
+
+          bodyRow.appendChild(content);
+          card.appendChild(bodyRow);
+
+          // Actions bar
+          const actionsRow = document.createElement('div');
+          actionsRow.className = 'actions-row';
+
+          const snoozeGroup = document.createElement('div');
+          snoozeGroup.className = 'snooze-group';
+
+          [
+            { mode: '10m', label: '10分钟' },
+            { mode: '30m', label: '30分钟' },
+            { mode: 'tomorrow', label: '明天' },
+          ].forEach((opt) => {
+            const sBtn = document.createElement('button');
+            sBtn.type = 'button';
+            sBtn.className = 'btn';
+            sBtn.textContent = opt.label;
+            sBtn.addEventListener('click', () => {
+              window.helixReminderHost.dispatchAction({
+                action: 'snooze',
+                popupId: popup.id,
+                snoozeMode: opt.mode,
+              });
+            });
+            snoozeGroup.appendChild(sBtn);
+          });
+
+          const locateBtn = document.createElement('button');
+          locateBtn.type = 'button';
+          locateBtn.className = 'btn btn-locate';
+          locateBtn.textContent = '定位';
+          locateBtn.addEventListener('click', () => {
+            window.helixReminderHost.dispatchAction({
+              action: 'locate',
+              popupId: popup.id,
+            });
+          });
+
+          actionsRow.appendChild(snoozeGroup);
+          actionsRow.appendChild(locateBtn);
+          card.appendChild(actionsRow);
+
+          rootEl.appendChild(card);
+        });
+      }
+
+      if (window.helixReminderHost) {
+        window.helixReminderHost.onState(render);
+      }
+    </script>
+  </body>
+</html>

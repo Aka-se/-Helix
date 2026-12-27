@@ -255,6 +255,24 @@ export async function revealFileInNanoFile(
         message: `已在清匣中定位「${fileRef.name}」`,
       };
     }
+    if (res.status === 404) {
+      try {
+        await navigator.clipboard?.writeText(fileRef.name);
+      } catch {
+        // Ignore clipboard failure
+      }
+      return {
+        ok: false,
+        fallbackCopied: true,
+        message: `清匣在线，但未在受管工作区找到「${fileRef.name}」（已复制文件名）`,
+      };
+    }
+    if (res.status === 403) {
+      return {
+        ok: false,
+        message: `清匣拒绝访问受管工作区外的路径「${fileRef.name}」`,
+      };
+    }
   } catch {
     // Fall through to clipboard fallback when NanoFile bridge is offline
   }
@@ -306,13 +324,14 @@ export async function ackFileChangeInNanoFile(
 }
 
 export async function pullBlueprintFileFromNanoFile(
-  project: Pick<Project, 'code'>,
+  project: Pick<Project, 'code' | 'name'>,
   fileRef: BlueprintFileRef,
   customBaseUrl?: string
 ): Promise<File | null> {
   const baseUrl = normalizeBridgeUrl(customBaseUrl ?? getNanoFileBridgeConfig().baseUrl);
   const query = new URLSearchParams({
     projectCode: project.code,
+    projectName: project.name || '',
     fileId: fileRef.id,
     fileName: fileRef.name,
   });

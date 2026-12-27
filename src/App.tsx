@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, Compass, FileText, FolderKanban, Settings, Undo2 } from 'lucide-react';
 import { ContextMenu, ContextMenuItem } from './components/ArchivalControls';
 import { BlueprintPlane } from './components/BlueprintPlane';
@@ -9,14 +9,17 @@ import { LeftWorkspace } from './components/LeftWorkspace';
 import { NewProjectModal } from './components/NewProjectModal';
 import { OfflineIndicator } from './components/PWAInstallControl';
 import { NEXT_PRIORITY } from './components/PriorityIcon';
+import { ReminderPopupStack } from './components/ReminderPopupStack';
 import { SchedulePlane } from './components/SchedulePlane';
 import { SettingsModal } from './components/SettingsModal';
 import { TaskEditorModal } from './components/TaskEditorModal';
 import { createSeedProjects } from './data/seedProjects';
 import { markLocalArchiveEdited, useCloudSync } from './hooks/useCloudSync';
 import {
+  ActiveReminderPopup,
   AppSettings,
   Project,
+  ReminderPreferences,
   RightPlaneMode,
   ScheduleScopeFilter,
   ScheduleViewMode,
@@ -24,6 +27,7 @@ import {
   TaskStatus,
   ToastNotice,
   UiStyle,
+  UpcomingReminderItem,
 } from './types';
 import {
   SafetySnapshot,
@@ -41,6 +45,19 @@ import {
   getTodayISO,
 } from './utils/date';
 import { getProjectMilestones, rescheduleProjectMilestone } from './utils/milestones';
+import {
+  clearSnoozeForTask,
+  createSampleTestReminder,
+  evaluateDueReminders,
+  fireDesktopNotification,
+  getUpcomingReminders,
+  loadReminderPreferences,
+  playReminderChime,
+  saveReminderPreferences,
+  scheduleReminderSnooze,
+  scheduleReminderTomorrowMorning,
+} from './utils/reminders';
+import { getDesktopBridge, isDesktopApp } from './utils/desktopBridge';
 
 const STORAGE_PROJECTS_KEY = 'helix_archive_projects_v3';
 const STORAGE_SETTINGS_KEY = 'helix_archive_settings_v2';
@@ -189,6 +206,15 @@ export default function App() {
     defaultDate?: string;
     defaultStartHour?: number;
   } | null>(null);
+
+  // Desktop Todo Reminder Preferences & Active Floating Popups
+  const [reminderPrefs, setReminderPrefs] = useState<ReminderPreferences>(loadReminderPreferences);
+  const [activeReminders, setActiveReminders] = useState<ActiveReminderPopup[]>([]);
+
+  const handleUpdateReminderPrefs = useCallback((next: ReminderPreferences) => {
+    setReminderPrefs(next);
+    saveReminderPreferences(next);
+  }, []);
 
   const showToast = useCallback((message: string, canUndo = false) => {
     if (toastTimerRef.current !== null) {
@@ -394,6 +420,7 @@ export default function App() {
       if (metaAppleStatus) {
         metaAppleStatus.content = isDark ? 'black' : 'default';
       }
+      getDesktopBridge()?.syncTheme({ uiStyle: style, isDark });
     };
 
     applyTheme();
@@ -1582,6 +1609,246 @@ export default function App() {
     [commitProjects]
   );
 
+  const upcomingReminders = useMemo(
+    () => getUpcomingReminders(projects, reminderPrefs, todayIso),
+    [projects, reminderPrefs, todayIso, currentHour]
+  );
+
+  const handleLocateReminderTarget = useCallback(
+    (projectId?: string, taskId?: string) => {
+      if (!projectId) {
+        if (isCompactLayout) setMobilePane('schedule');
+        setRightPlaneMode('schedule');
+        setSelectedDate(todayIso);
+        return;
+      }
+      handleExpandProject(projectId);
+      setFocusedProjectId(projectId);
+      if (taskId) {
+        setSelectedTaskId(taskId);
+        const proj = projects.find((p) => p.id === projectId);
+        const task = proj?.tasks.find((t) => t.id === taskId);
+        if (task?.scheduledDate) {
+          setSelectedDate(task.scheduledDate);
+        }
+      }
+      setLocateRequest({ projectId, taskId, nonce: Date.now() });
+      if (isCompactLayout) {
+        setMobilePane('projects');
+      }
+    },
+    [handleExpandProject, isCompactLayout, projects, todayIso]
+  );
+
+  const handleLocateReminderPopup = useCallback(
+    (popup: ActiveReminderPopup) => {
+      handleLocateReminderTarget(popup.projectId, popup.taskId);
+      setActiveReminders((prev) => prev.filter((item) => item.id !== popup.id));
+    },
+    [handleLocateReminderTarget]
+  );
+
+  const handleLocateUpcomingReminder = useCallback(
+    (item: UpcomingReminderItem) => {
+      handleLocateReminderTarget(item.projectId, item.taskId);
+    },
+    [handleLocateReminderTarget]
+  );
+
+  const handleCompleteReminderTask = useCallback(
+    (popup: ActiveReminderPopup) => {
+      setActiveReminders((prev) => prev.filter((item) => item.id !== popup.id));
+      if (popup.kind === 'test') {
+        showToast('预览演示：已勾选完成该待办', false);
+        return;
+      }
+      if (!popup.projectId || !popup.taskId) return;
+      clearSnoozeForTask(popup.taskId);
+      commitProjects(
+        (prev) =>
+          prev.map((p) =>
+            p.id === popup.projectId
+              ? {
+                  ...p,
+                  tasks: p.tasks.map((t) =>
+                    t.id === popup.taskId ? { ...t, status: 'done' as TaskStatus } : t
+                  ),
+                }
+              : p
+          ),
+        { message: `已完成「${popup.title}」`, canUndo: true }
+      );
+    },
+    [commitProjects, showToast]
+  );
+
+  const handleSnoozeReminder = useCallback(
+    (popup: ActiveReminderPopup, mode: '10m' | '30m' | 'tomorrow') => {
+      setActiveReminders((prev) => prev.filter((item) => item.id !== popup.id));
+      if (mode === 'tomorrow') {
+        scheduleReminderTomorrowMorning(popup, reminderPrefs.morningHour);
+        showToast(
+          `已延后至明日 ${String(reminderPrefs.morningHour).padStart(2, '0')}:00 再提醒`,
+          false
+        );
+      } else {
+        const mins = mode === '10m' ? 10 : 30;
+        scheduleReminderSnooze(popup, mins);
+        showToast(`将在 ${mins} 分钟后再次提醒`, false);
+      }
+    },
+    [reminderPrefs.morningHour, showToast]
+  );
+
+  const handleTriggerTestReminder = useCallback(() => {
+    const sample = createSampleTestReminder(projects);
+    setActiveReminders((prev) => [sample, ...prev].slice(0, 6));
+    if (reminderPrefs.soundEnabled) {
+      playReminderChime();
+    }
+    if (reminderPrefs.desktopNotifications && !isDesktopApp()) {
+      void fireDesktopNotification(sample, () =>
+        handleLocateReminderTarget(sample.projectId, sample.taskId)
+      );
+    }
+  }, [
+    projects,
+    reminderPrefs.soundEnabled,
+    reminderPrefs.desktopNotifications,
+    handleLocateReminderTarget,
+  ]);
+
+  // Background reminder tick loop (every 20s + on window focus)
+  const latestReminderDepsRef = useRef({
+    projects,
+    reminderPrefs,
+    todayIso,
+    handleLocateReminderTarget,
+  });
+  latestReminderDepsRef.current = {
+    projects,
+    reminderPrefs,
+    todayIso,
+    handleLocateReminderTarget,
+  };
+
+  useEffect(() => {
+    const checkDue = () => {
+      const {
+        projects: currProjects,
+        reminderPrefs: currPrefs,
+        todayIso: currToday,
+        handleLocateReminderTarget: locateFn,
+      } = latestReminderDepsRef.current;
+
+      const dueItems = evaluateDueReminders(currProjects, currPrefs, currToday);
+      if (dueItems.length === 0) return;
+
+      setActiveReminders((prev) => {
+        const existingKeys = new Set(prev.map((p) => p.dedupeKey));
+        const fresh = dueItems.filter((item) => !existingKeys.has(item.dedupeKey));
+        if (fresh.length === 0) return prev;
+        return [...fresh, ...prev].slice(0, 6);
+      });
+
+      if (currPrefs.soundEnabled) {
+        playReminderChime();
+      }
+      if (currPrefs.desktopNotifications && !isDesktopApp()) {
+        dueItems.forEach((item) => {
+          void fireDesktopNotification(item, () => locateFn(item.projectId, item.taskId));
+        });
+      }
+    };
+
+    const initTimer = window.setTimeout(checkDue, 2500);
+    const intervalId = window.setInterval(checkDue, 20_000);
+    window.addEventListener('focus', checkDue);
+    return () => {
+      window.clearTimeout(initTimer);
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', checkDue);
+    };
+  }, []);
+
+  // Automatically clear popups if their underlying task was completed elsewhere in the workspace
+  useEffect(() => {
+    setActiveReminders((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev.filter((popup) => {
+        if (!popup.projectId || !popup.taskId || popup.kind === 'test') return true;
+        const proj = projects.find((p) => p.id === popup.projectId);
+        const task = proj?.tasks.find((t) => t.id === popup.taskId);
+        return Boolean(task && task.status !== 'done');
+      });
+      return next.length === prev.length ? prev : next;
+    });
+  }, [projects]);
+
+  // Electron Desktop: mirror active reminders to the OS-level always-on-top floating todo window
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+    bridge.syncFloatingReminders(activeReminders);
+  }, [activeReminders]);
+
+  // Electron Desktop: listen for todo actions from the OS floating card & system tray menu
+  const desktopHandlersRef = useRef({
+    activeReminders,
+    handleCompleteReminderTask,
+    handleSnoozeReminder,
+    handleLocateReminderPopup,
+    handleTriggerTestReminder,
+  });
+  desktopHandlersRef.current = {
+    activeReminders,
+    handleCompleteReminderTask,
+    handleSnoozeReminder,
+    handleLocateReminderPopup,
+    handleTriggerTestReminder,
+  };
+
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+
+    const unsubAction = bridge.onReminderAction((payload) => {
+      const {
+        activeReminders: currentList,
+        handleCompleteReminderTask: onComplete,
+        handleSnoozeReminder: onSnooze,
+        handleLocateReminderPopup: onLocate,
+      } = desktopHandlersRef.current;
+
+      if (payload.action === 'dismissAll') {
+        setActiveReminders([]);
+        return;
+      }
+      if (!payload.popupId) return;
+      const target = currentList.find((item) => item.id === payload.popupId);
+      if (!target) return;
+
+      if (payload.action === 'dismiss') {
+        setActiveReminders((prev) => prev.filter((item) => item.id !== payload.popupId));
+      } else if (payload.action === 'complete') {
+        onComplete(target);
+      } else if (payload.action === 'snooze' && payload.snoozeMode) {
+        onSnooze(target, payload.snoozeMode);
+      } else if (payload.action === 'locate') {
+        onLocate(target);
+      }
+    });
+
+    const unsubTrayTest = bridge.onTrayTriggerTestReminder(() => {
+      desktopHandlersRef.current.handleTriggerTestReminder();
+    });
+
+    return () => {
+      unsubAction();
+      unsubTrayTest();
+    };
+  }, []);
+
   const leftWorkspaceElement = (
     <LeftWorkspace
       projects={projects}
@@ -1603,6 +1870,13 @@ export default function App() {
           ? blueprintProjectId ?? expandedProjectIds[0] ?? focusedProjectId
           : null
       }
+      reminderPrefs={reminderPrefs}
+      upcomingReminders={upcomingReminders}
+      activeReminderCount={activeReminders.length}
+      onUpdateReminderPrefs={handleUpdateReminderPrefs}
+      onTriggerTestReminder={handleTriggerTestReminder}
+      onLocateUpcomingReminder={handleLocateUpcomingReminder}
+      onNotify={(msg) => showToast(msg, false)}
       onOpenProjectBlueprint={handleOpenProjectBlueprint}
       onUndo={handleUndo}
       onToggleBacklogTray={() => {
@@ -2209,6 +2483,12 @@ export default function App() {
           projects={projects}
           cloudAccount={cloudAccountProps}
           safetySnapshot={safetySnapshot}
+          reminderPrefs={reminderPrefs}
+          onUpdateReminderPrefs={handleUpdateReminderPrefs}
+          onTestReminderPopup={() => {
+            setShowSettings(false);
+            handleTriggerTestReminder();
+          }}
           onUpdateSettings={handleUpdateSettings}
           onImportProjects={handleImportProjects}
           onRestoreSafetySnapshot={handleRestoreSafetySnapshot}
@@ -2229,6 +2509,20 @@ export default function App() {
           onSave={handleSaveTaskModal}
           onDelete={taskModalState.task ? handleDeleteTaskFromModal : undefined}
           onClose={() => setTaskModalState(null)}
+        />
+      )}
+
+      {/* Desktop Todo-Style Floating Reminder Popups (in-page for Web/PWA; OS-level window in Electron desktop) */}
+      {!isDesktopApp() && (
+        <ReminderPopupStack
+          popups={activeReminders}
+          uiStyle={uiStyle}
+          isCompactLayout={isCompactLayout}
+          onCompleteTask={handleCompleteReminderTask}
+          onSnooze={handleSnoozeReminder}
+          onLocate={handleLocateReminderPopup}
+          onDismiss={(id) => setActiveReminders((prev) => prev.filter((item) => item.id !== id))}
+          onDismissAll={() => setActiveReminders([])}
         />
       )}
 
