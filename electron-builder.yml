@@ -22,9 +22,9 @@ win:
     - target: portable
       arch:
         - x64
-  artifactName: Helix-${version}-win-${arch}-${target}.${ext}
 
 nsis:
+  artifactName: Helix-Setup-${version}-${arch}.${ext}
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
@@ -32,6 +32,9 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: Helix
   uninstallDisplayName: Helix 工作区
+
+portable:
+  artifactName: Helix-Portable-${version}-${arch}.${ext}
 
 mac:
   icon: public/pwa-512x512.png
